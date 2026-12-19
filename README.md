@@ -153,6 +153,8 @@ mvn test
 
 No external services are needed: the tests use an in-memory H2 database and mock Kafka, Elasticsearch and Stripe.
 
+Run them on JDK 21: Mockito does not support much newer versions yet. `mvn -v` shows the version Maven uses, and `JAVA_HOME` changes it.
+
 ## Technologies Used
 
 - **Backend**: Java, Spring Boot, Spring MVC, Spring Data JPA
