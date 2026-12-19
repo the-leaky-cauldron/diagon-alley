@@ -42,7 +42,9 @@ public class DiagonAlleyOutboxEventListener {
         try{
             DiagonAlleyProductKafkaRequestDTO kafkaRequestDTO = DiagonAlleyUtils.convertProductToKafkaRequestDTO(outbox.getProductJpaEntity());
             CompletableFuture<SendResult<String, String>> kafkaMessage = null;
-            if(!isUpdate)
+            if(outboxEventDTO.isDeleted())
+                kafkaMessage = kafkaTemplate.send("diagon-alley-product-delete", kafkaRequestDTO.toString());
+            else if(!isUpdate)
                 kafkaMessage = kafkaTemplate.send("diagon-alley-product-create", kafkaRequestDTO.toString());
             else
                 kafkaMessage = kafkaTemplate.send("diagon-alley-product-update", kafkaRequestDTO.toString());

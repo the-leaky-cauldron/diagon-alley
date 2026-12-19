@@ -21,7 +21,7 @@ import lombok.experimental.SuperBuilder;
 @Setter
 @Table(
     indexes = {
-        @Index(name = "idx_user_id", columnList = "userId")
+        @Index(name = "idx_user_id", columnList = "userId", unique = true)
     }
 )
 @SuperBuilder

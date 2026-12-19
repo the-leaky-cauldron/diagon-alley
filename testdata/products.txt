@@ -7,7 +7,8 @@
     "discount": 10,
     "imageUrl": "https://image.amazon.com/echo-dot.png",
     "tags": ["amazon", "alexa", "smart-speaker", "home"],
-    "rating": 9.1
+    "rating": 9.1,
+    "stock": 25
 }
 {
     "name": "Anker PowerCore 20000mAh",
@@ -18,7 +19,8 @@
     "discount": 15,
     "imageUrl": "https://image.anker.com/powercore.png",
     "tags": ["anker", "powerbank", "charging", "accessories"],
-    "rating": 8.8
+    "rating": 8.8,
+    "stock": 40
 }
 {
     "name": "Canon EOS R6",
@@ -29,7 +31,8 @@
     "discount": 6,
     "imageUrl": "https://image.canon.com/eos-r6.png",
     "tags": ["canon", "camera", "dslr", "photography"],
-    "rating": 9.2
+    "rating": 9.2,
+    "stock": 60
 }
 {
     "name": "TP-Link Archer AX6000",
@@ -40,7 +43,8 @@
     "discount": 10,
     "imageUrl": "https://image.tplink.com/ax6000.png",
     "tags": ["tplink", "router", "wifi6", "networking"],
-    "rating": 8.9
+    "rating": 8.9,
+    "stock": 100
 }
 {
     "name": "PlayStation 5",
@@ -51,7 +55,8 @@
     "discount": 5,
     "imageUrl": "https://image.sony.com/ps5.png",
     "tags": ["playstation", "ps5", "gaming", "console"],
-    "rating": 9.6
+    "rating": 9.6,
+    "stock": 15
 }
 {
     "name": "Garmin Fenix 7",
@@ -62,7 +67,8 @@
     "discount": 7,
     "imageUrl": "https://image.garmin.com/fenix7.png",
     "tags": ["garmin", "smartwatch", "fitness", "wearable"],
-    "rating": 9.4
+    "rating": 9.4,
+    "stock": 80
 }
 {
     "name": "LG OLED C3 55-inch",
@@ -73,7 +79,8 @@
     "discount": 12,
     "imageUrl": "https://image.lg.com/oled-c3.png",
     "tags": ["lg", "tv", "oled", "smart-tv"],
-    "rating": 9.7
+    "rating": 9.7,
+    "stock": 5
 }
 {
     "name": "Sony WF-1000XM5",
@@ -84,7 +91,8 @@
     "discount": 8,
     "imageUrl": "https://image.sony.com/wf1000xm5.png",
     "tags": ["sony", "earbuds", "audio", "wireless"],
-    "rating": 9.3
+    "rating": 9.3,
+    "stock": 200
 }
 {
     "name": "MacBook Air M2",
@@ -95,5 +103,6 @@
     "discount": 10,
     "imageUrl": "https://image.apple.com/macbook-air.png",
     "tags": ["apple", "macbook", "laptop", "computers"],
-    "rating": 9.8
+    "rating": 9.8,
+    "stock": 50
 }

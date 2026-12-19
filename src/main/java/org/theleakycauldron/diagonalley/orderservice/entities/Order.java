@@ -31,4 +31,5 @@ public class Order extends BaseModel{
     )
     private List<OrderItem> orderItems;
     private String userId;
+    private String stripeSessionId;
 }

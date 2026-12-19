@@ -1,6 +1,10 @@
 package org.theleakycauldron.diagonalley.productservice.dtos;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -26,8 +30,10 @@ public class DiagonAlleyCreateProductRequestDTO {
     private String manufacturer;
     @NotNull
     private String productCategory;
-    @NotNull
+    @Positive
     private double price;
+    @DecimalMin("0")
+    @DecimalMax(value = "100", inclusive = false)
     private double discount;
 
     @NotNull
@@ -36,4 +42,8 @@ public class DiagonAlleyCreateProductRequestDTO {
 
     private List<String> tags;
     public double rating;
+
+    // Optional: missing means 0
+    @Min(0)
+    private Integer stock;
 }
