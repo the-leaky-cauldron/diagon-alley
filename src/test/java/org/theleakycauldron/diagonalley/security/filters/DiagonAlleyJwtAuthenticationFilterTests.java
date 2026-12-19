@@ -14,17 +14,16 @@ import javax.crypto.SecretKey;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-
+import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 
@@ -41,7 +40,7 @@ class DiagonAlleyJwtAuthenticationFilterTests {
 
     @BeforeEach
     void setUp() {
-        filter = new DiagonAlleyJwtAuthenticationFilter(new ObjectMapper());
+        filter = new DiagonAlleyJwtAuthenticationFilter();
         ReflectionTestUtils.setField(filter, "jwtSecret", SECRET);
         request = new MockHttpServletRequest("GET", "/cart-service");
         response = new MockHttpServletResponse();
@@ -77,7 +76,6 @@ class DiagonAlleyJwtAuthenticationFilterTests {
         assertEquals(200, response.getStatus());
     }
 
-    @Disabled("A2: the filter prints every caller's JWT to stdout")
     @Test
     void doFilter_doesNotWriteTokenToStdout() throws Exception {
         String token = token(SECRET, "harry@hogwarts.test", 60_000);
@@ -90,7 +88,6 @@ class DiagonAlleyJwtAuthenticationFilterTests {
         assertFalse(captured.toString(StandardCharsets.UTF_8).contains(token));
     }
 
-    @Disabled("A7: an expired token should give 401, not an exception out of the filter")
     @Test
     void doFilter_withExpiredToken_answers401AndStopsTheChain() throws Exception {
         request.addHeader("Authorization", "Bearer " + token(SECRET, "harry@hogwarts.test", -60_000));
@@ -98,7 +95,6 @@ class DiagonAlleyJwtAuthenticationFilterTests {
         assertUnauthorized();
     }
 
-    @Disabled("A7: a token signed with another key should give 401, not an exception out of the filter")
     @Test
     void doFilter_withWrongSignature_answers401AndStopsTheChain() throws Exception {
         request.addHeader("Authorization", "Bearer " + token(OTHER_SECRET, "harry@hogwarts.test", 60_000));
@@ -106,7 +102,6 @@ class DiagonAlleyJwtAuthenticationFilterTests {
         assertUnauthorized();
     }
 
-    @Disabled("A7: a malformed token should give 401, not an exception out of the filter")
     @Test
     void doFilter_withMalformedToken_answers401AndStopsTheChain() throws Exception {
         request.addHeader("Authorization", "Bearer this-is-not-a-jwt");
@@ -114,12 +109,72 @@ class DiagonAlleyJwtAuthenticationFilterTests {
         assertUnauthorized();
     }
 
+    @Test
+    void doFilter_withTokenWithoutEmail_answers401() throws Exception {
+        request.addHeader("Authorization", "Bearer " + rawToken(SECRET, null, new Date(System.currentTimeMillis() + 60_000)));
+
+        assertUnauthorized();
+    }
+
+    @Test
+    void doFilter_withBlankEmail_answers401() throws Exception {
+        request.addHeader("Authorization", "Bearer " + rawToken(SECRET, "  ", new Date(System.currentTimeMillis() + 60_000)));
+
+        assertUnauthorized();
+    }
+
+    @Test
+    void doFilter_withTokenWithoutExpiry_answers401() throws Exception {
+        request.addHeader("Authorization", "Bearer " + rawToken(SECRET, "harry@hogwarts.test", null));
+
+        assertUnauthorized();
+    }
+
+    @Test
+    void doFilter_withEmptyBearerToken_answers401() throws Exception {
+        request.addHeader("Authorization", "Bearer ");
+
+        assertUnauthorized();
+    }
+
+    @Test
+    void doFilter_withRejectedToken_clearsAnExistingAuthentication() throws Exception {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("someone", null));
+        request.addHeader("Authorization", "Bearer this-is-not-a-jwt");
+
+        assertUnauthorized();
+    }
+
+    @Test
+    void doFilter_withRejectedToken_doesNotUseSendError() throws Exception {
+        request.addHeader("Authorization", "Bearer this-is-not-a-jwt");
+
+        filter.doFilter(request, response, chain);
+
+        // sendError would go through /error, where the filter does not run and security answers 403
+        assertNull(response.getErrorMessage());
+        assertEquals("Bearer", response.getHeader("WWW-Authenticate"));
+    }
+
     private void assertUnauthorized() throws Exception {
         filter.doFilter(request, response, chain);
 
         assertEquals(401, response.getStatus());
+        assertEquals("Bearer", response.getHeader("WWW-Authenticate"));
         assertNull(chain.getRequest(), "the request must not continue down the chain");
         assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    private String rawToken(String secret, String email, Date expiration) {
+        SecretKey key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        JwtBuilder builder = Jwts.builder().issuedAt(new Date(System.currentTimeMillis() - 120_000));
+        if (email != null) {
+            builder.claim("email", email);
+        }
+        if (expiration != null) {
+            builder.expiration(expiration);
+        }
+        return builder.signWith(key).compact();
     }
 
     private String token(String secret, String email, long validForMillis) {

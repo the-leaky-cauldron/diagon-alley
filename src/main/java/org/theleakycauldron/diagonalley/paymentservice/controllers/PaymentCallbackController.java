@@ -2,7 +2,6 @@ package org.theleakycauldron.diagonalley.paymentservice.controllers;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
 import org.theleakycauldron.diagonalley.orderservice.services.DiagonAlleyOrderService;
 import org.theleakycauldron.diagonalley.paymentservice.dtos.PaymentFailureResponseDTO;
 import org.theleakycauldron.diagonalley.paymentservice.dtos.PaymentSuccessResponseDTO;
@@ -20,11 +19,13 @@ public class PaymentCallbackController {
     }
 
     @GetMapping("/success")
-    public ResponseEntity<PaymentSuccessResponseDTO> paymentSuccess(@RequestParam("orderId") String orderId, @RequestParam("amount") long amount) {
+    public ResponseEntity<PaymentSuccessResponseDTO> paymentSuccess(@RequestParam("orderId") String orderId,
+            @RequestParam(value = "amount", required = false) String ignoredAmount) {
+
+        // The amount in the URL can be edited by anyone, so it is ignored. The order's own amount is used.
+        long amount = (long) orderService.confirmPayment(orderId);
 
         String message = "🎉 Payment Successful! Your order #" + orderId + " has been confirmed. Amount Paid: ₹" + amount +".";
-
-        orderService.updateOrderStatus(orderId, OrderStatus.PAYMENT_COMPLETED);
 
         PaymentSuccessResponseDTO  response = PaymentSuccessResponseDTO.builder()
                 .message(message)
@@ -38,7 +39,7 @@ public class PaymentCallbackController {
 
         String message = "❌ Payment for Order #" + orderId + " was unsuccessful. Please check your payment details and try again";
 
-        orderService.updateOrderStatus(orderId, OrderStatus.PAYMENT_PENDING);
+        orderService.markPaymentFailed(orderId);
 
         PaymentFailureResponseDTO  response = PaymentFailureResponseDTO.builder()
                 .message(message)

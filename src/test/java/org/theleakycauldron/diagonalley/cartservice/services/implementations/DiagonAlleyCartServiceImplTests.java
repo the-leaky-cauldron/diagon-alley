@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -22,7 +24,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyAddItemToCartRequestDTO;
 import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyAddItemToCartResponseDTO;
 import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyDeleteCartResponseDTO;
@@ -41,8 +47,11 @@ import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBC
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
 import org.theleakycauldron.diagonalley.orderservice.services.DiagonAlleyOrderService;
+import org.theleakycauldron.diagonalley.paymentservice.dtos.DiagonAlleyPaymentSessionDTO;
 import org.theleakycauldron.diagonalley.paymentservice.exceptions.StripeSessionNotCreatedException;
 import org.theleakycauldron.diagonalley.paymentservice.services.DiagonAlleyPaymentService;
+import org.theleakycauldron.diagonalley.productservice.exceptions.ProductNotFoundException;
+import org.theleakycauldron.diagonalley.productservice.services.DiagonAlleyProductService;
 
 class DiagonAlleyCartServiceImplTests {
 
@@ -54,6 +63,10 @@ class DiagonAlleyCartServiceImplTests {
 
     private DiagonAlleyRDBCartItemRepository cartItemRepository;
 
+    private DiagonAlleyProductService productService;
+
+    private PlatformTransactionManager transactionManager;
+
     private DiagonAlleyCartServiceImpl service;
 
     @BeforeEach
@@ -62,7 +75,12 @@ class DiagonAlleyCartServiceImplTests {
         orderService = Mockito.mock(DiagonAlleyOrderService.class);
         paymentService = Mockito.mock(DiagonAlleyPaymentService.class);
         cartItemRepository = Mockito.mock(DiagonAlleyRDBCartItemRepository.class);
-        service = new DiagonAlleyCartServiceImpl(cartRepository, orderService, paymentService, cartItemRepository);
+        productService = Mockito.mock(DiagonAlleyProductService.class);
+        transactionManager = Mockito.mock(PlatformTransactionManager.class);
+        when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        when(productService.getSellingPrice(any())).thenReturn(10.0);
+        service = new DiagonAlleyCartServiceImpl(cartRepository, orderService, paymentService, cartItemRepository,
+                productService, new TransactionTemplate(transactionManager));
     }
 
     @Test
@@ -76,7 +94,8 @@ class DiagonAlleyCartServiceImplTests {
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
-        DiagonAlleyAddItemToCartRequestDTO request = new DiagonAlleyAddItemToCartRequestDTO("product-1", 2, 12.5);
+        when(productService.getSellingPrice("product-1")).thenReturn(12.5);
+        DiagonAlleyAddItemToCartRequestDTO request = new DiagonAlleyAddItemToCartRequestDTO("product-1", 2);
 
         DiagonAlleyAddItemToCartResponseDTO response = service.addItemToCart("user-1", request);
 
@@ -97,7 +116,7 @@ class DiagonAlleyCartServiceImplTests {
         when(cartRepository.save(any(Cart.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         DiagonAlleyAddItemToCartResponseDTO response =
-                service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 1, 10.0));
+                service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 1));
 
         ArgumentCaptor<Cart> cartCaptor = ArgumentCaptor.forClass(Cart.class);
         verify(cartRepository, atLeastOnce()).save(cartCaptor.capture());
@@ -120,7 +139,7 @@ class DiagonAlleyCartServiceImplTests {
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
-        service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 2, 10.0));
+        service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 2));
 
         assertEquals(1, cart.getItems().size());
         assertEquals(3, cart.getItems().get(0).getQuantity());
@@ -136,7 +155,7 @@ class DiagonAlleyCartServiceImplTests {
         when(cartRepository.save(cart)).thenReturn(cart);
 
         assertThrows(RuntimeException.class,
-                () -> service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", quantity, 10.0)));
+                () -> service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", quantity)));
         assertEquals(0, cart.getItems().size());
         assertEquals(0.0, cart.getTotalPrice());
     }
@@ -317,7 +336,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(50.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
-        when(paymentService.getPaymentLink(any(Order.class))).thenReturn("https://stripe.test/session");
+        when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
 
         ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
 
@@ -335,6 +354,79 @@ class DiagonAlleyCartServiceImplTests {
         assertEquals("product-1", order.getOrderItems().get(0).getProductId());
         assertNotNull(order.getTrackingNumber());
         assertFalse(order.isDeleted());
+        assertEquals("cs_test_1", order.getStripeSessionId());
+    }
+
+    @Test
+    void checkout_callsStripeBeforeAnyTransactionIsOpened() {
+        Cart cart = cartWithOneItem();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
+
+        service.checkout("user-1");
+
+        InOrder inOrder = inOrder(paymentService, transactionManager, orderService, cartRepository);
+        inOrder.verify(paymentService).createPaymentSession(any(Order.class));
+        inOrder.verify(transactionManager).getTransaction(any());
+        inOrder.verify(orderService).createOrder(any(Order.class));
+        inOrder.verify(cartRepository).delete(cart);
+        inOrder.verify(transactionManager).commit(any());
+    }
+
+    @Test
+    void checkout_whenSavingTheOrderFails_rollsBackAndDoesNotDeleteTheCart() {
+        Cart cart = cartWithOneItem();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
+        when(orderService.createOrder(any(Order.class))).thenThrow(new IllegalStateException("database went away"));
+
+        assertThrows(IllegalStateException.class, () -> service.checkout("user-1"));
+
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
+        verify(cartRepository, never()).delete(any(Cart.class));
+    }
+
+    @Test
+    void checkout_whenDeletingTheCartFails_rollsBackTheOrderToo() {
+        Cart cart = cartWithOneItem();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
+        doThrow(new IllegalStateException("database went away")).when(cartRepository).delete(cart);
+
+        assertThrows(IllegalStateException.class, () -> service.checkout("user-1"));
+
+        // Order and cart share one transaction, so rolling it back undoes the order save as well
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
+    }
+
+    @Test
+    void addItemToCart_usesTheSellingPriceOfTheProduct() {
+        Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.save(cart)).thenReturn(cart);
+        when(productService.getSellingPrice("product-1")).thenReturn(180.0);
+
+        DiagonAlleyAddItemToCartResponseDTO response =
+                service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 2));
+
+        assertEquals(180.0, cart.getItems().get(0).getUnitPrice());
+        assertEquals(360.0, cart.getTotalPrice());
+        assertEquals(360.0, response.getTotalPrice());
+    }
+
+    @Test
+    void addItemToCart_whenProductIsUnknown_addsNothing() {
+        Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(productService.getSellingPrice("product-1")).thenThrow(new ProductNotFoundException("Product not found"));
+
+        assertThrows(ProductNotFoundException.class,
+                () -> service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 1)));
+
+        assertEquals(0, cart.getItems().size());
+        verify(cartRepository, never()).save(any());
     }
 
     @Test
@@ -344,16 +436,16 @@ class DiagonAlleyCartServiceImplTests {
         assertThrows(NoCartFoundException.class, () -> service.checkout("user-1"));
     }
 
-    @Disabled("C1: if the payment service fails, the buyer's cart must not be lost")
     @Test
     void checkout_keepsCartWhenPaymentFails() {
         Cart cart = cartWithOneItem();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
-        when(paymentService.getPaymentLink(any(Order.class))).thenThrow(new StripeSessionNotCreatedException("stripe down"));
+        when(paymentService.createPaymentSession(any(Order.class))).thenThrow(new StripeSessionNotCreatedException("stripe down"));
 
         assertThrows(StripeSessionNotCreatedException.class, () -> service.checkout("user-1"));
 
         verify(cartRepository, never()).delete(any(Cart.class));
+        verify(orderService, never()).createOrder(any());
     }
 
     @Disabled("C2: each order item must point back to its order, or it is not saved with the order")
@@ -361,7 +453,7 @@ class DiagonAlleyCartServiceImplTests {
     void checkout_linksEveryOrderItemToItsOrder() {
         Cart cart = cartWithOneItem();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
-        when(paymentService.getPaymentLink(any(Order.class))).thenReturn("https://stripe.test/session");
+        when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
         ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
 
         service.checkout("user-1");
@@ -381,7 +473,14 @@ class DiagonAlleyCartServiceImplTests {
         assertThrows(RuntimeException.class, () -> service.checkout("user-1"));
 
         verify(orderService, never()).createOrder(any());
-        verify(paymentService, never()).getPaymentLink(any());
+        verify(paymentService, never()).createPaymentSession(any());
+    }
+
+    private DiagonAlleyPaymentSessionDTO session() {
+        return DiagonAlleyPaymentSessionDTO.builder()
+                .sessionId("cs_test_1")
+                .paymentLink("https://stripe.test/session")
+                .build();
     }
 
     private Cart cartWithOneItem() {

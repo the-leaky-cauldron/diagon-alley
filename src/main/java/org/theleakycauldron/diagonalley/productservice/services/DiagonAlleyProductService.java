@@ -21,4 +21,11 @@ public interface DiagonAlleyProductService {
     DiagonAlleyUpdateProductResponseDTO updateProduct(DiagonAlleyUpdateProductRequestDTO requestDTO);
     DiagonAlleyGetProductsResponseDTO getProductByKeywords(String query);
     DiagonAlleyDeleteProductResponseDTO deleteProduct(DiagonAlleyDeleteProductRequestDTO requestDTO);
+
+    /**
+     * @return what a buyer pays for one unit: amount x (1 - discount/100), rounded half-up to 2 decimals
+     * @throws org.theleakycauldron.diagonalley.productservice.exceptions.ProductNotFoundException
+     *         if the id is malformed, unknown or the product is deleted
+     */
+    double getSellingPrice(String productUuid);
 }

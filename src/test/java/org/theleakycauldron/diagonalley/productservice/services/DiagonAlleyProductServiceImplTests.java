@@ -20,6 +20,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.theleakycauldron.diagonalley.outboxservice.entities.Outbox;
 import org.theleakycauldron.diagonalley.outboxservice.repositories.DiagonAlleyRDBOutboxRepository;
@@ -325,5 +328,60 @@ class DiagonAlleyProductServiceImplTests {
                 .tags(new ArrayList<>(List.of("wand")))
                 .rating(4.5)
                 .build();
+    }
+
+    // ---- getSellingPrice ----
+
+    private ProductJpaEntity productWithPrice(UUID uuid, double amount, double discount, boolean deleted) {
+        return ProductJpaEntity.builder()
+                .uuid(uuid)
+                .isDeleted(deleted)
+                .price(Price.builder().amount(amount).discount(discount).build())
+                .build();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "200.0,   10.0, 180.0",
+            "100.0,    0.0, 100.0",
+            "100.0,  100.0,   0.0",
+            "99.99,   15.0,  84.99",
+            // 5.025 exactly: half-up gives 5.03, where binary doubles would give 5.02
+            "10.05,   50.0,   5.03",
+            "19.99,   33.0,  13.39"
+    })
+    void getSellingPrice_appliesTheDiscountPercentageRoundedHalfUp(double amount, double discount, double expected) {
+        UUID uuid = UUID.randomUUID();
+        when(productRepository.findByUuid(uuid)).thenReturn(Optional.of(productWithPrice(uuid, amount, discount, false)));
+
+        assertEquals(expected, service.getSellingPrice(uuid.toString()));
+    }
+
+    @Test
+    void getSellingPrice_throwsWhenProductIsUnknown() {
+        UUID uuid = UUID.randomUUID();
+        when(productRepository.findByUuid(uuid)).thenReturn(Optional.empty());
+
+        assertThrows(ProductNotFoundException.class, () -> service.getSellingPrice(uuid.toString()));
+    }
+
+    @Test
+    void getSellingPrice_throwsWhenProductIsDeleted() {
+        UUID uuid = UUID.randomUUID();
+        when(productRepository.findByUuid(uuid)).thenReturn(Optional.of(productWithPrice(uuid, 10.0, 0.0, true)));
+
+        assertThrows(ProductNotFoundException.class, () -> service.getSellingPrice(uuid.toString()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not-a-uuid", "", " "})
+    void getSellingPrice_throwsWhenIdIsMalformed(String id) {
+        assertThrows(ProductNotFoundException.class, () -> service.getSellingPrice(id));
+        verify(productRepository, never()).findByUuid(any());
+    }
+
+    @Test
+    void getSellingPrice_throwsWhenIdIsMissing() {
+        assertThrows(ProductNotFoundException.class, () -> service.getSellingPrice(null));
     }
 }

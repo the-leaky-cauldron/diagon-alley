@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyAddItemToCartRequestDTO;
 import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyAddItemToCartResponseDTO;
 import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyDeleteCartResponseDTO;
@@ -29,7 +30,9 @@ import org.theleakycauldron.diagonalley.orderservice.entities.Order;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderItem;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
 import org.theleakycauldron.diagonalley.orderservice.services.DiagonAlleyOrderService;
+import org.theleakycauldron.diagonalley.paymentservice.dtos.DiagonAlleyPaymentSessionDTO;
 import org.theleakycauldron.diagonalley.paymentservice.services.DiagonAlleyPaymentService;
+import org.theleakycauldron.diagonalley.productservice.services.DiagonAlleyProductService;
 
 @Service
 public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
@@ -38,17 +41,23 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
     private final DiagonAlleyOrderService orderService;
     private final DiagonAlleyPaymentService paymentService;
     private final DiagonAlleyRDBCartItemRepository cartItemRepository;
+    private final DiagonAlleyProductService productService;
+    private final TransactionTemplate transactionTemplate;
 
     public DiagonAlleyCartServiceImpl(
         DiagonAlleyRDBCartRepository cartRepository,
         DiagonAlleyOrderService orderService,
         DiagonAlleyPaymentService paymentService,
-        DiagonAlleyRDBCartItemRepository cartItemRepository
+        DiagonAlleyRDBCartItemRepository cartItemRepository,
+        DiagonAlleyProductService productService,
+        TransactionTemplate transactionTemplate
     ) {
         this.cartRepository = cartRepository;
         this.orderService = orderService;
         this.paymentService = paymentService;
         this.cartItemRepository = cartItemRepository;
+        this.productService = productService;
+        this.transactionTemplate = transactionTemplate;
     }
 
 
@@ -58,13 +67,6 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         Cart cart = null;
         LocalDateTime now = LocalDateTime.now();
         
-        // Building cart item for cart
-        CartItem cartItem = CartItem.builder()
-                                .productId(request.getProductUuid())
-                                .quantity(request.getQuantity())
-                                .unitPrice(request.getPrice())
-                                .build();
-
         Optional<Cart> cartOptional = cartRepository.findCartByUserId(userId);
 
         // Checking whether cart is available or not. 
@@ -75,17 +77,27 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
 
         }
 
+        // The buyer does not set the price. The product's own selling price is used.
+        double unitPrice = productService.getSellingPrice(request.getProductUuid());
+
+        // Building cart item for cart
+        CartItem cartItem = CartItem.builder()
+                                .productId(request.getProductUuid())
+                                .quantity(request.getQuantity())
+                                .unitPrice(unitPrice)
+                                .build();
+
         cart = cartOptional.get();
         cart.setUpdatedAt(now);
         cart.getItems().add(cartItem);
-        cart.setTotalPrice(cart.getTotalPrice() + (request.getPrice() * request.getQuantity()));
+        cart.setTotalPrice(cart.getTotalPrice() + (unitPrice * request.getQuantity()));
 
         cartItem.setCart(cart);
 
         Cart updatedCart = cartRepository.save(cart);
 
 
-        return DiagonAlleyUtils.convertCartToCartResponseDto(userId, request, updatedCart);
+        return DiagonAlleyUtils.convertCartToCartResponseDto(userId, request, updatedCart, unitPrice);
 
     }
 
@@ -212,9 +224,8 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
 
         /*
          * 1. Get the cart
-         * 2. Create an order by delegating task to order service
-         * 3. Create the payment by delegating task to payment service
-         * 4. clear the cart
+         * 2. Create the payment session by delegating task to payment service
+         * 3. In one transaction: save the order by delegating to order service, and delete the cart
          * 
          */
 
@@ -248,13 +259,18 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
                         .uuid(uuid)
                         .build();
         
-        orderService.createOrder(order);
-        cartRepository.delete(cart);
+        // No transaction is open while Stripe is called. If it fails, nothing has been stored yet.
+        DiagonAlleyPaymentSessionDTO paymentSession = paymentService.createPaymentSession(order);
+        order.setStripeSessionId(paymentSession.getSessionId());
 
-        String paymentLink = paymentService.getPaymentLink(order);
+        // Order and cart deletion succeed or fail together
+        transactionTemplate.executeWithoutResult(status -> {
+            orderService.createOrder(order);
+            cartRepository.delete(cart);
+        });
 
         return DiagonAlleyPaymentResponseDTO.builder()
-                    .paymentLink(paymentLink)
+                    .paymentLink(paymentSession.getPaymentLink())
                     .build();
     }
 }

@@ -12,6 +12,8 @@ import org.theleakycauldron.diagonalley.productservice.entities.documents.Produc
 import org.theleakycauldron.diagonalley.productservice.exceptions.*;
 import org.theleakycauldron.diagonalley.productservice.repositories.*;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -292,4 +294,22 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
     }
 
 
+    @Override
+    public double getSellingPrice(String productUuid){
+        UUID uuid;
+        try {
+            uuid = UUID.fromString(productUuid);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new ProductNotFoundException("Product not found");
+        }
+        ProductJpaEntity product = diagonAlleyRDBProductRepository.findByUuid(uuid)
+                .filter(found -> !found.isDeleted())
+                .orElseThrow(() -> new ProductNotFoundException("Product not found"));
+        Price price = product.getPrice();
+        BigDecimal remainingPercent = BigDecimal.valueOf(100).subtract(BigDecimal.valueOf(price.getDiscount()));
+        return BigDecimal.valueOf(price.getAmount())
+                .multiply(remainingPercent)
+                .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP)
+                .doubleValue();
+    }
 }

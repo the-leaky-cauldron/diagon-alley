@@ -6,6 +6,9 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
+import org.theleakycauldron.diagonalley.paymentservice.dtos.DiagonAlleyPaymentSessionDTO;
+import org.theleakycauldron.diagonalley.paymentservice.enums.PaymentStatus;
+import org.theleakycauldron.diagonalley.paymentservice.exceptions.PaymentStatusNotAvailableException;
 import org.theleakycauldron.diagonalley.paymentservice.exceptions.StripeSessionNotCreatedException;
 
 import com.stripe.Stripe;
@@ -27,7 +30,7 @@ public class StripePaymentService implements DiagonAlleyPaymentService {
     private String cancelUrl;
 
     @Override
-    public String getPaymentLink(Order order) {
+    public DiagonAlleyPaymentSessionDTO createPaymentSession(Order order) {
         try {
             Stripe.apiKey = stripeApiKey;
 
@@ -56,19 +59,39 @@ public class StripePaymentService implements DiagonAlleyPaymentService {
             SessionCreateParams params = SessionCreateParams.builder()
                     .setExpiresAt((System.currentTimeMillis() / 1000) + (30 * 60))
                 .setMode(SessionCreateParams.Mode.PAYMENT)
-                .setSuccessUrl(successUrl + "?orderId=" + order.getUuid() + "&amount=" + order.getBillAmount().longValue())
+                .setSuccessUrl(successUrl + "?orderId=" + order.getUuid())
                 .setCancelUrl(cancelUrl + "?orderId=" + order.getUuid())
                 .addAllLineItem(lineItems)
                 .setClientReferenceId(order.getTrackingNumber()) // To identify the order in webhooks
                 .putMetadata("orderId", order.getTrackingNumber())
                 .build();
-            System.out.println(stripeApiKey);
             Session session = Session.create(params);
-            return session.getUrl();
+            return DiagonAlleyPaymentSessionDTO.builder()
+                    .sessionId(session.getId())
+                    .paymentLink(session.getUrl())
+                    .build();
             
         } catch (Exception e) {
             throw new StripeSessionNotCreatedException("Error creating Stripe session", e);
         }
     }
-    
+
+    @Override
+    public PaymentStatus getPaymentStatus(String sessionId) {
+        Session session;
+        try {
+            Stripe.apiKey = stripeApiKey;
+            session = Session.retrieve(sessionId);
+        } catch (Exception e) {
+            throw new PaymentStatusNotAvailableException("Could not read the payment status from Stripe", e);
+        }
+        if ("paid".equals(session.getPaymentStatus())) {
+            return PaymentStatus.SUCCESS;
+        }
+        if ("expired".equals(session.getStatus())) {
+            return PaymentStatus.FAILED;
+        }
+        return PaymentStatus.PENDING;
+    }
+
 }

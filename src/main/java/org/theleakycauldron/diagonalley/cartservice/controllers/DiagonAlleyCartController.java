@@ -33,9 +33,7 @@ public class DiagonAlleyCartController {
     @PostMapping("/item")
     public ResponseEntity<DiagonAlleyAddItemToCartResponseDTO> addItemToCart(@RequestBody DiagonAlleyAddItemToCartRequestDTO request) {
 
-        String userId = SecurityContextHolder.getContext().getAuthentication().getName();
-
-        DiagonAlleyAddItemToCartResponseDTO createCartResponseDTO = cartService.addItemToCart(userId, request);
+        DiagonAlleyAddItemToCartResponseDTO createCartResponseDTO = cartService.addItemToCart(currentUserId(), request);
 
         return ResponseEntity.ok(createCartResponseDTO);
 
@@ -49,9 +47,7 @@ public class DiagonAlleyCartController {
     @DeleteMapping("/item")
     public ResponseEntity<DiagonAlleyRemoveItemFromCartResponseDTO> removeItemFromCart(@RequestBody DiagonAlleyRemoveItemFromCartRequestDTO request) {
 
-        String userId = SecurityContextHolder.getContext().getAuthentication().getName();
-
-        DiagonAlleyRemoveItemFromCartResponseDTO deleteCartResponseDTO = cartService.removeItemFromCart(userId, request.getProductId());
+        DiagonAlleyRemoveItemFromCartResponseDTO deleteCartResponseDTO = cartService.removeItemFromCart(currentUserId(), request.getProductId());
 
         return ResponseEntity.ok(deleteCartResponseDTO);
 
@@ -63,9 +59,9 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @PutMapping("/item")
-    public ResponseEntity<DiagonAlleyUpdateCartResponseDTO> updateItemQuantity(@RequestParam String userId, @RequestParam String productId, @RequestParam int quantity) {
+    public ResponseEntity<DiagonAlleyUpdateCartResponseDTO> updateItemQuantity(@RequestParam String productId, @RequestParam int quantity) {
 
-        DiagonAlleyUpdateCartResponseDTO updateCartResponseDTO = cartService.updateItemQuantity(userId, productId, quantity);
+        DiagonAlleyUpdateCartResponseDTO updateCartResponseDTO = cartService.updateItemQuantity(currentUserId(), productId, quantity);
 
         return ResponseEntity.ok(updateCartResponseDTO);
 
@@ -77,9 +73,9 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @GetMapping
-    public ResponseEntity<DiagonAlleyGetCartResponseDTO> getCart(@RequestParam String userId) {
+    public ResponseEntity<DiagonAlleyGetCartResponseDTO> getCart() {
 
-        DiagonAlleyGetCartResponseDTO getCartResponseDTO = cartService.getCart(userId);
+        DiagonAlleyGetCartResponseDTO getCartResponseDTO = cartService.getCart(currentUserId());
 
         return ResponseEntity.ok(getCartResponseDTO);
 
@@ -90,9 +86,9 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @DeleteMapping("/clear")
-    public ResponseEntity<DiagonAlleyDeleteCartResponseDTO> clearCart(@RequestParam String userId) {
+    public ResponseEntity<DiagonAlleyDeleteCartResponseDTO> clearCart() {
 
-        DiagonAlleyDeleteCartResponseDTO deleteCartResponseDTO = cartService.clearCart(userId);
+        DiagonAlleyDeleteCartResponseDTO deleteCartResponseDTO = cartService.clearCart(currentUserId());
 
         return ResponseEntity.ok(deleteCartResponseDTO);
 
@@ -103,11 +99,16 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @PostMapping("/checkout")
-    public ResponseEntity<DiagonAlleyPaymentResponseDTO> checkout(@RequestParam String userId) {
+    public ResponseEntity<DiagonAlleyPaymentResponseDTO> checkout() {
 
-        DiagonAlleyPaymentResponseDTO response = cartService.checkout(userId);
+        DiagonAlleyPaymentResponseDTO response = cartService.checkout(currentUserId());
 
         return ResponseEntity.ok(response);
 
+    }
+
+    // The cart owner is always the caller. It is never read from the request.
+    private String currentUserId() {
+        return SecurityContextHolder.getContext().getAuthentication().getName();
     }
 }

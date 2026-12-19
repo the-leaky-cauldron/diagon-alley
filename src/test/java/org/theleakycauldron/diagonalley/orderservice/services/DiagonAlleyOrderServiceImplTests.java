@@ -32,7 +32,15 @@ import org.theleakycauldron.diagonalley.orderservice.entities.OrderItem;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
 import org.theleakycauldron.diagonalley.orderservice.exceptions.CannotModifyDeletedOrderException;
 import org.theleakycauldron.diagonalley.orderservice.exceptions.OrderNotFoundException;
+import org.theleakycauldron.diagonalley.orderservice.exceptions.InvalidOrderStatusChangeException;
+import org.theleakycauldron.diagonalley.orderservice.exceptions.PaymentNotCompletedException;
 import org.theleakycauldron.diagonalley.orderservice.repositories.DiagonAlleyOrderRepository;
+import org.theleakycauldron.diagonalley.paymentservice.enums.PaymentStatus;
+import org.theleakycauldron.diagonalley.paymentservice.exceptions.PaymentStatusNotAvailableException;
+import org.theleakycauldron.diagonalley.paymentservice.services.DiagonAlleyPaymentService;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.EnumSource.Mode;
 
 @ExtendWith(MockitoExtension.class)
 class DiagonAlleyOrderServiceImplTests {
@@ -43,11 +51,14 @@ class DiagonAlleyOrderServiceImplTests {
     @Mock
     private KafkaTemplate<String, String> kafkaTemplate;
 
+    @Mock
+    private DiagonAlleyPaymentService paymentService;
+
     private DiagonAlleyOrderServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new DiagonAlleyOrderServiceImpl(orderRepository, kafkaTemplate);
+        service = new DiagonAlleyOrderServiceImpl(orderRepository, kafkaTemplate, paymentService);
     }
 
     @Test
@@ -205,5 +216,131 @@ class DiagonAlleyOrderServiceImplTests {
         when(orderRepository.findAllOrdersByUserId("user-1")).thenReturn(List.of());
 
         assertThrows(OrderNotFoundException.class, () -> service.getOrders("user-1"));
+    }
+
+    // ---- payment callbacks ----
+
+    private Order order(OrderStatus status, String sessionId) {
+        return Order.builder()
+                .uuid(UUID.randomUUID())
+                .userId("user-1")
+                .billAmount(250.0)
+                .orderStatus(status)
+                .stripeSessionId(sessionId)
+                .isDeleted(false)
+                .build();
+    }
+
+    private void stubKafka() {
+        @SuppressWarnings({"rawtypes", "unchecked"})
+        CompletableFuture<SendResult<String, String>> future = CompletableFuture.completedFuture((SendResult) null);
+        when(kafkaTemplate.send(eq("order-status-changed"), any(String.class))).thenReturn(future);
+    }
+
+    @Test
+    void confirmPayment_whenStripeSaysPaid_completesTheOrderAndSendsOneEvent() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1")).thenReturn(PaymentStatus.SUCCESS);
+        stubKafka();
+
+        double amount = service.confirmPayment(order.getUuid().toString());
+
+        assertEquals(250.0, amount);
+        assertEquals(OrderStatus.PAYMENT_COMPLETED, order.getOrderStatus());
+        verify(orderRepository).save(order);
+        verify(kafkaTemplate).send(eq("order-status-changed"), any(String.class));
+    }
+
+    @Test
+    void confirmPayment_whenAlreadyCompleted_answersAgainWithoutAskingStripeOrSendingAnEvent() {
+        Order order = order(OrderStatus.PAYMENT_COMPLETED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+
+        assertEquals(250.0, service.confirmPayment(order.getUuid().toString()));
+
+        verify(paymentService, never()).getPaymentStatus(any());
+        verify(orderRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PaymentStatus.class, mode = Mode.EXCLUDE, names = "SUCCESS")
+    void confirmPayment_whenStripeDoesNotSayPaid_throwsAndLeavesTheOrderAlone(PaymentStatus paymentStatus) {
+        Order order = order(OrderStatus.PAYMENT_PENDING, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1")).thenReturn(paymentStatus);
+
+        assertThrows(PaymentNotCompletedException.class, () -> service.confirmPayment(order.getUuid().toString()));
+
+        assertEquals(OrderStatus.PAYMENT_PENDING, order.getOrderStatus());
+        verify(orderRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
+    }
+
+    @Test
+    void confirmPayment_whenTheStatusLookupFails_leavesTheOrderAlone() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1"))
+                .thenThrow(new PaymentStatusNotAvailableException("stripe down", new RuntimeException()));
+
+        assertThrows(PaymentStatusNotAvailableException.class, () -> service.confirmPayment(order.getUuid().toString()));
+
+        assertEquals(OrderStatus.CREATED, order.getOrderStatus());
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void confirmPayment_whenOrderHasNoStripeSession_throwsWithoutAskingStripe() {
+        Order order = order(OrderStatus.CREATED, null);
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+
+        assertThrows(PaymentNotCompletedException.class, () -> service.confirmPayment(order.getUuid().toString()));
+
+        verify(paymentService, never()).getPaymentStatus(any());
+    }
+
+    @Test
+    void confirmPayment_throwsWhenOrderMissing() {
+        UUID id = UUID.randomUUID();
+        when(orderRepository.findOrderByUuid(id)).thenReturn(Optional.empty());
+
+        assertThrows(OrderNotFoundException.class, () -> service.confirmPayment(id.toString()));
+    }
+
+    @Test
+    void confirmPayment_throwsWhenOrderIsDeleted() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        order.setDeleted(true);
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+
+        assertThrows(CannotModifyDeletedOrderException.class, () -> service.confirmPayment(order.getUuid().toString()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"CREATED", "PAYMENT_PENDING"})
+    void markPaymentFailed_changesAnOrderThatIsStillUnpaid(OrderStatus before) {
+        Order order = order(before, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        stubKafka();
+
+        service.markPaymentFailed(order.getUuid().toString());
+
+        assertEquals(OrderStatus.PAYMENT_PENDING, order.getOrderStatus());
+        verify(orderRepository).save(order);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, mode = Mode.EXCLUDE, names = {"CREATED", "PAYMENT_PENDING"})
+    void markPaymentFailed_refusesAnyOtherStatusAndChangesNothing(OrderStatus before) {
+        Order order = order(before, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+
+        assertThrows(InvalidOrderStatusChangeException.class, () -> service.markPaymentFailed(order.getUuid().toString()));
+
+        assertEquals(before, order.getOrderStatus());
+        verify(orderRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
     }
 }

@@ -9,6 +9,5 @@ public class DiagonAlleyAddItemToCartRequestDTO {
     
     private String productUuid;
     private int quantity;
-    private double price;
 
 }

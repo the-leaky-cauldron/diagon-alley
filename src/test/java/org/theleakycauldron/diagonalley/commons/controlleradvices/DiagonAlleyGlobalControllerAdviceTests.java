@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.UUID;
@@ -29,9 +30,10 @@ class DiagonAlleyGlobalControllerAdviceTests extends AbstractApiTests {
 
     @Test
     void parameterOfTheWrongType_returns400() throws Exception {
-        mvc.perform(get("/payment/success")
-                        .param("orderId", UUID.randomUUID().toString())
-                        .param("amount", "not-a-number"))
+        mvc.perform(put("/cart-service/item")
+                        .header("Authorization", bearer(user))
+                        .param("productId", UUID.randomUUID().toString())
+                        .param("quantity", "not-a-number"))
                 .andExpect(status().isBadRequest());
     }
 

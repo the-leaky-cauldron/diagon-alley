@@ -1,7 +1,14 @@
 package org.theleakycauldron.diagonalley.paymentservice.controllers;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.net.URI;
@@ -13,6 +20,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
+import org.theleakycauldron.diagonalley.paymentservice.enums.PaymentStatus;
+import org.theleakycauldron.diagonalley.paymentservice.exceptions.PaymentStatusNotAvailableException;
 import org.theleakycauldron.diagonalley.support.AbstractApiTests;
 
 class PaymentApiTests extends AbstractApiTests {
@@ -38,7 +47,6 @@ class PaymentApiTests extends AbstractApiTests {
                 .andExpect(status().isOk());
     }
 
-    @Disabled("A4: anybody can mark an unpaid order as paid by calling the public success URL")
     @Test
     void successCallback_doesNotMarkAnUnpaidOrderAsPaid() throws Exception {
         String orderUuid = placeOrder(uniqueEmail());
@@ -48,7 +56,6 @@ class PaymentApiTests extends AbstractApiTests {
         assertThat(statusOf(orderUuid)).isNotEqualTo(OrderStatus.PAYMENT_COMPLETED);
     }
 
-    @Disabled("A5: the public failure URL moves a paid order back to PAYMENT_PENDING")
     @Test
     void failureCallback_doesNotChangeAPaidOrder() throws Exception {
         String orderUuid = placeOrder(uniqueEmail());
@@ -57,6 +64,86 @@ class PaymentApiTests extends AbstractApiTests {
         mvc.perform(get("/payment/failure").param("orderId", orderUuid));
 
         assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.PAYMENT_COMPLETED);
+    }
+
+    @Test
+    void failureCallback_forAPaidOrder_returns409() throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        forceStatus(orderUuid, OrderStatus.PAYMENT_COMPLETED);
+
+        mvc.perform(get("/payment/failure").param("orderId", orderUuid))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void failureCallback_forAnUnpaidOrder_setsPaymentPending() throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+
+        mvc.perform(get("/payment/failure").param("orderId", orderUuid)).andExpect(status().isOk());
+
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.PAYMENT_PENDING);
+    }
+
+    @Test
+    void successCallback_forAnUnpaidOrder_returns409AndLeavesTheOrderAlone() throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        when(paymentService.getPaymentStatus(anyString())).thenReturn(PaymentStatus.PENDING);
+
+        mvc.perform(get("/payment/success").param("orderId", orderUuid))
+                .andExpect(status().isConflict());
+
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.CREATED);
+    }
+
+    @Test
+    void successCallback_forAPaidSession_completesTheOrderAndTakesTheAmountFromTheOrder() throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        when(paymentService.getPaymentStatus(anyString())).thenReturn(PaymentStatus.SUCCESS);
+
+        // The amount in the URL is optional and ignored. The order was for 2 x 100.
+        mvc.perform(get("/payment/success").param("orderId", orderUuid).param("amount", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("200")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Paid: ₹1."))));
+
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.PAYMENT_COMPLETED);
+    }
+
+    @Test
+    void successCallback_asksStripeAboutTheSessionStoredOnTheOrder() throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        when(paymentService.getPaymentStatus(anyString())).thenReturn(PaymentStatus.SUCCESS);
+        String sessionId = orderRepository.findOrderByUuid(UUID.fromString(orderUuid)).orElseThrow().getStripeSessionId();
+
+        mvc.perform(get("/payment/success").param("orderId", orderUuid)).andExpect(status().isOk());
+
+        verify(paymentService).getPaymentStatus(sessionId);
+    }
+
+    @Test
+    void successCallback_calledTwice_sendsExactlyOneKafkaEvent() throws Exception {
+        String email = uniqueEmail();
+        String orderUuid = placeOrder(email);
+        when(paymentService.getPaymentStatus(anyString())).thenReturn(PaymentStatus.SUCCESS);
+
+        mvc.perform(get("/payment/success").param("orderId", orderUuid)).andExpect(status().isOk());
+        mvc.perform(get("/payment/success").param("orderId", orderUuid)).andExpect(status().isOk());
+
+        verify(kafkaTemplate, times(1)).send(eq("order-status-changed"),
+                argThat((String message) -> message.contains(email) && message.contains("PAYMENT_COMPLETED")));
+        verify(paymentService, times(1)).getPaymentStatus(anyString());
+    }
+
+    @Test
+    void successCallback_whenTheStatusLookupFails_returns502AndLeavesTheOrderAlone() throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        when(paymentService.getPaymentStatus(anyString()))
+                .thenThrow(new PaymentStatusNotAvailableException("stripe down", new RuntimeException("secret-detail")));
+
+        mvc.perform(get("/payment/success").param("orderId", orderUuid))
+                .andExpect(status().isBadGateway());
+
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.CREATED);
     }
 
     @Test

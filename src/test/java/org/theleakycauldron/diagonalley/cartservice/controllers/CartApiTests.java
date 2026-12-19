@@ -2,7 +2,9 @@ package org.theleakycauldron.diagonalley.cartservice.controllers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -18,14 +20,25 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBCartRepository;
 import org.springframework.test.web.servlet.ResultActions;
+import org.theleakycauldron.diagonalley.cartservice.entities.Cart;
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderItem;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
+import org.theleakycauldron.diagonalley.paymentservice.exceptions.StripeSessionNotCreatedException;
 import org.theleakycauldron.diagonalley.support.AbstractApiTests;
 
+// The spied repository below gives this class its own Spring context, so it needs its own database too
+@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:cart_api_tests;DB_CLOSE_DELAY=-1")
 class CartApiTests extends AbstractApiTests {
+
+    // Spied so that one test can make deleting the cart fail inside the checkout transaction
+    @MockitoSpyBean
+    private DiagonAlleyRDBCartRepository cartRepositorySpy;
 
     private final String user = uniqueEmail();
     private String token;
@@ -124,17 +137,17 @@ class CartApiTests extends AbstractApiTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paymentLink").value(PAYMENT_LINK));
 
-        verify(paymentService).getPaymentLink(any(Order.class));
+        verify(paymentService).createPaymentSession(any(Order.class));
         List<Order> orders = orderRepository.findAllOrdersByUserId(user);
         assertThat(orders).hasSize(1);
         assertThat(orders.get(0).getOrderStatus()).isEqualTo(OrderStatus.CREATED);
         assertThat(orders.get(0).getBillAmount()).isEqualTo(200.0);
+        assertThat(orders.get(0).getStripeSessionId()).startsWith("cs_test_");
         assertThat(cartRepository.findCartByUserId(user)).isEmpty();
     }
 
     // ---- A3: the cart owner must come from the token ----
 
-    @Disabled("A3: GET /cart-service trusts the userId query parameter")
     @Test
     void getCart_ignoresAnotherUsersId() throws Exception {
         String owner = uniqueEmail();
@@ -148,7 +161,6 @@ class CartApiTests extends AbstractApiTests {
         assertThat(storedCartItems(owner)).extracting(StoredItem::productId).containsExactly(productUuid);
     }
 
-    @Disabled("A3: PUT /cart-service/item trusts the userId query parameter")
     @Test
     void updateItem_cannotChangeAnotherUsersCart() throws Exception {
         String owner = uniqueEmail();
@@ -159,7 +171,6 @@ class CartApiTests extends AbstractApiTests {
         assertThat(storedCartItems(owner)).extracting(StoredItem::quantity).containsExactly(1);
     }
 
-    @Disabled("A3: DELETE /cart-service/clear trusts the userId query parameter")
     @Test
     void clearCart_cannotClearAnotherUsersCart() throws Exception {
         String owner = uniqueEmail();
@@ -170,7 +181,6 @@ class CartApiTests extends AbstractApiTests {
         assertThat(cartRepository.findCartByUserId(owner)).isPresent();
     }
 
-    @Disabled("A3: POST /cart-service/checkout trusts the userId query parameter")
     @Test
     void checkout_cannotCheckOutAnotherUsersCart() throws Exception {
         String owner = uniqueEmail();
@@ -184,7 +194,6 @@ class CartApiTests extends AbstractApiTests {
 
     // ---- A6: the price comes from the product ----
 
-    @Disabled("A6: the unit price is whatever the request sends")
     @Test
     void addItem_storesThePriceOfTheProductNotTheRequestedOne() throws Exception {
         String productUuid = createProduct(user, 200.0, 10.0);
@@ -195,12 +204,83 @@ class CartApiTests extends AbstractApiTests {
         assertThat(storedCartItems(user)).extracting(StoredItem::unitPrice).containsExactly(180.0);
     }
 
-    @Disabled("A6: an unknown product is accepted")
     @Test
     void addItem_withUnknownProduct_returns404() throws Exception {
         getCart(token, user).andExpect(status().isOk());
 
         addToCart(token, UUID.randomUUID().toString(), 1, 10.0).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void addItem_responseTotalUsesTheProductPriceNotTheRequestedOne() throws Exception {
+        String productUuid = createProduct(user, 200.0, 10.0);
+        getCart(token, user).andExpect(status().isOk());
+
+        addToCart(token, productUuid, 2, 1.0)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalPrice").value(360.0));
+
+        getCart(token, user).andExpect(jsonPath("$.totalPrice").value(360.0));
+    }
+
+    @Test
+    void addItem_whenRequestHasNoPriceField_works() throws Exception {
+        String productUuid = createProduct(user, 50.0, 0.0);
+        getCart(token, user).andExpect(status().isOk());
+
+        mvc.perform(post("/cart-service/item")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("productUuid", productUuid, "quantity", 1))))
+                .andExpect(status().isOk());
+
+        assertThat(storedCartItems(user)).extracting(StoredItem::unitPrice).containsExactly(50.0);
+    }
+
+    @Test
+    void addItem_withDeletedProduct_returns404() throws Exception {
+        String productUuid = createProduct(user, 100.0, 0.0);
+        var product = productRepository.findByUuid(UUID.fromString(productUuid)).orElseThrow();
+        product.setDeleted(true);
+        productRepository.save(product);
+        getCart(token, user).andExpect(status().isOk());
+
+        addToCart(token, productUuid, 1, 100.0).andExpect(status().isNotFound());
+
+        assertThat(storedCartItems(user)).isEmpty();
+    }
+
+    @Test
+    void addItem_withMalformedProductId_returns404() throws Exception {
+        getCart(token, user).andExpect(status().isOk());
+
+        addToCart(token, "not-a-uuid", 1, 10.0).andExpect(status().isNotFound());
+    }
+
+    // ---- C1: checkout order of work ----
+
+    @Test
+    void checkout_whenStripeFails_keepsTheCartAndStoresNoOrder() throws Exception {
+        String productUuid = cartWithOneItem(user);
+        when(paymentService.createPaymentSession(any(Order.class)))
+                .thenThrow(new StripeSessionNotCreatedException("stripe down"));
+
+        checkout(token, user).andExpect(status().isInternalServerError());
+
+        assertThat(storedCartItems(user)).extracting(StoredItem::productId).containsExactly(productUuid);
+        assertThat(orderRepository.findAllOrdersByUserId(user)).isEmpty();
+    }
+
+    @Test
+    void checkout_whenTheTransactionFails_rollsBackTheOrderAndKeepsTheCart() throws Exception {
+        String productUuid = cartWithOneItem(user);
+        // The order is saved first, so it must be rolled back when deleting the cart fails
+        doThrow(new IllegalStateException("database went away")).when(cartRepositorySpy).delete(any(Cart.class));
+
+        checkout(token, user).andExpect(status().isInternalServerError());
+
+        assertThat(orderRepository.findAllOrdersByUserId(user)).isEmpty();
+        assertThat(storedCartItems(user)).extracting(StoredItem::productId).containsExactly(productUuid);
     }
 
     // ---- B1: missing cart and item ----

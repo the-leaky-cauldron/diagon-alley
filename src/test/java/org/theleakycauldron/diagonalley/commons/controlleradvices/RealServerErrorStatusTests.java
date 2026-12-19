@@ -54,4 +54,57 @@ class RealServerErrorStatusTests extends AbstractApiTests {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
+
+    @Test
+    void expiredToken_returns401WithBearerChallenge() {
+        String expired = tokenFor(uniqueEmail(), new java.util.Date(System.currentTimeMillis() - 60_000));
+
+        assertUnauthorized(withToken(expired));
+    }
+
+    @Test
+    void malformedToken_returns401WithBearerChallenge() {
+        assertUnauthorized(withToken("not-a-jwt"));
+    }
+
+    @Test
+    void tokenSignedWithAnotherKey_returns401WithBearerChallenge() {
+        String forged = io.jsonwebtoken.Jwts.builder()
+                .claim("email", uniqueEmail())
+                .expiration(new java.util.Date(System.currentTimeMillis() + 60_000))
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                        "another-secret-that-is-long-enough-for-hmac-sha".getBytes()))
+                .compact();
+
+        assertUnauthorized(withToken(forged));
+    }
+
+    @Test
+    void requestWithoutToken_stillReturns403() {
+        ResponseEntity<String> response = http.getForEntity("/cart-service", String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void validToken_isAccepted() {
+        ResponseEntity<String> response = http.exchange("/cart-service", HttpMethod.GET,
+                new HttpEntity<>(authorized()), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    private HttpHeaders withToken(String token) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+        return headers;
+    }
+
+    private void assertUnauthorized(HttpHeaders headers) {
+        ResponseEntity<String> response = http.exchange("/cart-service", HttpMethod.GET,
+                new HttpEntity<>(headers), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(response.getHeaders().getFirst("WWW-Authenticate")).isEqualTo("Bearer");
+    }
 }

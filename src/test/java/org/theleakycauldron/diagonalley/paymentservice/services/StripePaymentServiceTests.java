@@ -19,10 +19,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
+import org.theleakycauldron.diagonalley.paymentservice.enums.PaymentStatus;
+import org.theleakycauldron.diagonalley.paymentservice.exceptions.PaymentStatusNotAvailableException;
 import org.theleakycauldron.diagonalley.paymentservice.exceptions.StripeSessionNotCreatedException;
 
 import com.stripe.Stripe;
@@ -60,17 +64,17 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    void getPaymentLink_returnsTheStripeSessionUrl() {
+    void createPaymentSession_returnsTheStripeSessionUrl() {
         stubSessionUrl("https://checkout.stripe.test/abc");
 
-        assertEquals("https://checkout.stripe.test/abc", service.getPaymentLink(order(250.0)));
+        assertEquals("https://checkout.stripe.test/abc", service.createPaymentSession(order(250.0)).getPaymentLink());
     }
 
     @Test
-    void getPaymentLink_chargesBillAmountInPaiseInRupees() {
+    void createPaymentSession_chargesBillAmountInPaiseInRupees() {
         stubSessionUrl("https://checkout.stripe.test/abc");
 
-        service.getPaymentLink(order(250.0));
+        service.createPaymentSession(order(250.0));
 
         SessionCreateParams.LineItem.PriceData priceData = capturedParams().getLineItems().get(0).getPriceData();
         assertEquals("inr", priceData.getCurrency());
@@ -79,11 +83,11 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    void getPaymentLink_sendsBuyerBackToConfiguredUrlsWithOrderId() {
+    void createPaymentSession_sendsBuyerBackToConfiguredUrlsWithOrderId() {
         stubSessionUrl("https://checkout.stripe.test/abc");
         Order order = order(250.0);
 
-        service.getPaymentLink(order);
+        service.createPaymentSession(order);
 
         SessionCreateParams params = capturedParams();
         assertEquals(SessionCreateParams.Mode.PAYMENT, params.getMode());
@@ -93,50 +97,106 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    void getPaymentLink_usesTheConfiguredApiKey() {
+    void createPaymentSession_usesTheConfiguredApiKey() {
         stubSessionUrl("https://checkout.stripe.test/abc");
 
-        service.getPaymentLink(order(250.0));
+        service.createPaymentSession(order(250.0));
 
         assertEquals(API_KEY, Stripe.apiKey);
     }
 
     @Test
-    void getPaymentLink_whenStripeFails_throwsStripeSessionNotCreatedException() {
+    void createPaymentSession_whenStripeFails_throwsStripeSessionNotCreatedException() {
         sessionStatic.when(() -> Session.create(any(SessionCreateParams.class)))
                 .thenThrow(new ApiConnectionException("network down"));
 
         StripeSessionNotCreatedException thrown =
-                assertThrows(StripeSessionNotCreatedException.class, () -> service.getPaymentLink(order(250.0)));
+                assertThrows(StripeSessionNotCreatedException.class, () -> service.createPaymentSession(order(250.0)));
 
         assertInstanceOf(ApiConnectionException.class, thrown.getCause());
     }
 
     @Disabled("C10: the amount sent to Stripe drops the paise (longValue() * 100)")
     @Test
-    void getPaymentLink_keepsPaiseInTheAmount() {
+    void createPaymentSession_keepsPaiseInTheAmount() {
         stubSessionUrl("https://checkout.stripe.test/abc");
 
-        service.getPaymentLink(order(100.75));
+        service.createPaymentSession(order(100.75));
 
         assertEquals(10075L, capturedParams().getLineItems().get(0).getPriceData().getUnitAmount());
     }
 
-    @Disabled("A1: the Stripe secret key is printed to stdout on every checkout")
     @Test
-    void getPaymentLink_doesNotWriteApiKeyToStdout() {
+    void createPaymentSession_doesNotWriteApiKeyToStdout() {
         stubSessionUrl("https://checkout.stripe.test/abc");
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
         System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
 
-        service.getPaymentLink(order(250.0));
+        service.createPaymentSession(order(250.0));
 
         assertFalse(captured.toString(StandardCharsets.UTF_8).contains(API_KEY));
+    }
+
+    @Test
+    void createPaymentSession_returnsTheStripeSessionId() {
+        stubSessionUrl("https://checkout.stripe.test/abc");
+
+        assertEquals("cs_test_123", service.createPaymentSession(order(250.0)).getSessionId());
+    }
+
+    @Test
+    void createPaymentSession_doesNotPutTheAmountInTheSuccessUrl() {
+        stubSessionUrl("https://checkout.stripe.test/abc");
+        Order order = order(250.0);
+
+        service.createPaymentSession(order);
+
+        assertEquals(SUCCESS_URL + "?orderId=" + order.getUuid(), capturedParams().getSuccessUrl());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "paid,   complete, SUCCESS",
+            "paid,   open,     SUCCESS",
+            "unpaid, expired,  FAILED",
+            "unpaid, open,     PENDING",
+            "unpaid, complete, PENDING",
+            "no_payment_required, complete, PENDING"
+    })
+    void getPaymentStatus_mapsTheStripeSession(String paymentStatus, String status, PaymentStatus expected) {
+        Session session = mock(Session.class);
+        when(session.getPaymentStatus()).thenReturn(paymentStatus);
+        when(session.getStatus()).thenReturn(status);
+        sessionStatic.when(() -> Session.retrieve("cs_test_123")).thenReturn(session);
+
+        assertEquals(expected, service.getPaymentStatus("cs_test_123"));
+    }
+
+    @Test
+    void getPaymentStatus_usesTheConfiguredApiKey() throws Exception {
+        Session session = mock(Session.class);
+        sessionStatic.when(() -> Session.retrieve("cs_test_123")).thenReturn(session);
+
+        service.getPaymentStatus("cs_test_123");
+
+        assertEquals(API_KEY, Stripe.apiKey);
+    }
+
+    @Test
+    void getPaymentStatus_whenStripeFails_throwsInsteadOfReportingPaid() {
+        sessionStatic.when(() -> Session.retrieve("cs_test_123"))
+                .thenThrow(new ApiConnectionException("network down"));
+
+        PaymentStatusNotAvailableException thrown = assertThrows(PaymentStatusNotAvailableException.class,
+                () -> service.getPaymentStatus("cs_test_123"));
+
+        assertInstanceOf(ApiConnectionException.class, thrown.getCause());
     }
 
     private void stubSessionUrl(String url) {
         Session session = mock(Session.class);
         when(session.getUrl()).thenReturn(url);
+        when(session.getId()).thenReturn("cs_test_123");
         sessionStatic.when(() -> Session.create(any(SessionCreateParams.class))).thenReturn(session);
     }
 

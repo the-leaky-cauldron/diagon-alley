@@ -5,7 +5,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.util.Date;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.theleakycauldron.diagonalley.support.AbstractApiTests;
 
@@ -34,7 +33,6 @@ class SecurityTests extends AbstractApiTests {
                 .andExpect(status().isOk());
     }
 
-    @Disabled("A7: an expired token throws out of the filter instead of answering 401")
     @Test
     void expiredToken_returns401() throws Exception {
         String email = uniqueEmail();
@@ -44,7 +42,6 @@ class SecurityTests extends AbstractApiTests {
                 .andExpect(status().isUnauthorized());
     }
 
-    @Disabled("A7: a malformed token throws out of the filter instead of answering 401")
     @Test
     void malformedToken_returns401() throws Exception {
         mvc.perform(get("/cart-service").header("Authorization", "Bearer not-a-jwt").param("userId", "x"))

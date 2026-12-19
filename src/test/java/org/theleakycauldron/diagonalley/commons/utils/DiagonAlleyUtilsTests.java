@@ -92,9 +92,9 @@ class DiagonAlleyUtilsTests {
                 .items(new ArrayList<>())
                 .build();
 
-        DiagonAlleyAddItemToCartRequestDTO request = new DiagonAlleyAddItemToCartRequestDTO("product-1", 2, 125.5);
+        DiagonAlleyAddItemToCartRequestDTO request = new DiagonAlleyAddItemToCartRequestDTO("product-1", 2);
 
-        DiagonAlleyAddItemToCartResponseDTO response = DiagonAlleyUtils.convertCartToCartResponseDto("user-1", request, cart);
+        DiagonAlleyAddItemToCartResponseDTO response = DiagonAlleyUtils.convertCartToCartResponseDto("user-1", request, cart, 125.5);
 
         assertEquals("22222222-2222-2222-2222-222222222222", response.getCartId());
         assertEquals("user-1", response.getUserId());

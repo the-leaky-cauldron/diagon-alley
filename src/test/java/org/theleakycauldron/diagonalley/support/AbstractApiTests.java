@@ -29,6 +29,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBCartRepository;
 import org.theleakycauldron.diagonalley.orderservice.repositories.DiagonAlleyOrderRepository;
+import org.theleakycauldron.diagonalley.paymentservice.dtos.DiagonAlleyPaymentSessionDTO;
 import org.theleakycauldron.diagonalley.paymentservice.services.DiagonAlleyPaymentService;
 import org.theleakycauldron.diagonalley.productservice.repositories.DiagonAlleyElasticProductRepository;
 import org.theleakycauldron.diagonalley.productservice.repositories.DiagonAlleyRDBProductRepository;
@@ -86,7 +87,11 @@ public abstract class AbstractApiTests {
     @BeforeEach
     void stubExternalServices() {
         when(kafkaTemplate.send(anyString(), anyString())).thenReturn(CompletableFuture.completedFuture(null));
-        when(paymentService.getPaymentLink(org.mockito.ArgumentMatchers.any())).thenReturn(PAYMENT_LINK);
+        when(paymentService.createPaymentSession(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> DiagonAlleyPaymentSessionDTO.builder()
+                        .sessionId("cs_test_" + UUID.randomUUID())
+                        .paymentLink(PAYMENT_LINK)
+                        .build());
     }
 
     // ---- identities and tokens ----
@@ -173,6 +178,7 @@ public abstract class AbstractApiTests {
                 .param("userId", userIdParam));
     }
 
+    /** {@code price} is what an old client still sends. The server ignores it. */
     protected ResultActions addToCart(String token, String productUuid, int quantity, double price) throws Exception {
         return mvc.perform(post("/cart-service/item")
                 .header("Authorization", token)

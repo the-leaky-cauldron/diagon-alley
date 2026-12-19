@@ -52,13 +52,13 @@ public class DiagonAlleyUtils {
                 .build();
     }
 
-    public static DiagonAlleyAddItemToCartResponseDTO convertCartToCartResponseDto(String userId, DiagonAlleyAddItemToCartRequestDTO request, Cart cart) {
+    public static DiagonAlleyAddItemToCartResponseDTO convertCartToCartResponseDto(String userId, DiagonAlleyAddItemToCartRequestDTO request, Cart cart, double unitPrice) {
         return DiagonAlleyAddItemToCartResponseDTO.builder()
                             .userId(userId)
                             .cartId(cart.getUuid().toString())
                             .quantity(request.getQuantity())
                             .productId(request.getProductUuid())
-                            .totalPrice(request.getQuantity() * request.getPrice())
+                            .totalPrice(request.getQuantity() * unitPrice)
                             .build();
 
     }
