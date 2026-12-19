@@ -19,7 +19,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -108,7 +107,6 @@ class CheckoutStockTests extends AbstractApiTests {
     // ---- taking the stock ----
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_takesTheStockOfEveryItem() throws Exception {
         String first = createProduct(seller, 100.0, 0.0, 10);
         String second = createProduct(seller, 50.0, 0.0, 9);
@@ -122,7 +120,6 @@ class CheckoutStockTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_ofExactlyTheLastUnits_leavesZero() throws Exception {
         String product = createProduct(seller, 100.0, 0.0, 3);
         fillCart(buyer, new Line(product, 3));
@@ -135,7 +132,6 @@ class CheckoutStockTests extends AbstractApiTests {
     // ---- short at the first check ----
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_withOneItemShort_returns409NamingItAndTakesNothing() throws Exception {
         String enough = createProduct(seller, 100.0, 0.0, 5);
         String shortOne = createProduct(seller, 50.0, 0.0, 5);
@@ -152,7 +148,6 @@ class CheckoutStockTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_withAProductDeletedSinceItWasAdded_returns409NamingItAndTakesNothing() throws Exception {
         String kept = createProduct(seller, 100.0, 0.0, 5);
         String deleted = createProduct(seller, 50.0, 0.0, 5);
@@ -170,7 +165,6 @@ class CheckoutStockTests extends AbstractApiTests {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 1})
-    @Disabled("5b: checkout")
     void checkout_whenAnotherBuyerTakesTheStockDuringStripe_returns409ClosesTheSessionAndTakesNothing(int drainedIndex) throws Exception {
         String first = createProduct(seller, 100.0, 0.0, 5);
         String second = createProduct(seller, 50.0, 0.0, 5);
@@ -190,7 +184,6 @@ class CheckoutStockTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_whenClosingTheSessionFails_stillReturns409() throws Exception {
         String product = createProduct(seller, 100.0, 0.0, 5);
         fillCart(buyer, new Line(product, 2));
@@ -206,7 +199,6 @@ class CheckoutStockTests extends AbstractApiTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"another line is added", "a line is removed"})
-    @Disabled("5b: checkout")
     void checkout_whenTheCartChangesDuringStripe_returns409AndTakesNothing(String change) throws Exception {
         String first = createProduct(seller, 100.0, 0.0, 5);
         String second = createProduct(seller, 50.0, 0.0, 5);
@@ -224,6 +216,8 @@ class CheckoutStockTests extends AbstractApiTests {
         checkoutAs(buyer).andExpect(status().isConflict());
 
         assertNothingChanged(buyer, expected);
+        assertThat(stripe.created).hasSize(1);
+        assertThat(stripe.closed).containsExactlyElementsOf(stripe.created);
         assertThat(stockOf(first)).isEqualTo(5);
         assertThat(stockOf(second)).isEqualTo(5);
     }
@@ -231,7 +225,6 @@ class CheckoutStockTests extends AbstractApiTests {
     // ---- failures ----
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_whenStripeFailsCreatingTheSession_changesNothing() throws Exception {
         String first = createProduct(seller, 100.0, 0.0, 5);
         String second = createProduct(seller, 50.0, 0.0, 5);
@@ -248,7 +241,6 @@ class CheckoutStockTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_whenTheDatabaseTransactionFails_changesNothingAndClosesTheSession() throws Exception {
         String first = createProduct(seller, 100.0, 0.0, 5);
         String second = createProduct(seller, 50.0, 0.0, 5);
@@ -269,7 +261,6 @@ class CheckoutStockTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_doesNotHoldATransactionOrLockWhileCallingStripe() throws Exception {
         String product = createProduct(seller, 100.0, 0.0, 5);
         fillCart(buyer, new Line(product, 2));
@@ -289,7 +280,6 @@ class CheckoutStockTests extends AbstractApiTests {
     // ---- races ----
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_twoBuyersRaceForTheLastUnit_exactlyOneWins() throws Exception {
         stripe.meetWhenCreating();
         List<String> problems = new ArrayList<>();
@@ -326,7 +316,6 @@ class CheckoutStockTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_theSameCartTwiceAtOnce_makesOneOrderAndTakesTheStockOnce() throws Exception {
         stripe.meetWhenCreating();
         List<String> problems = new ArrayList<>();
@@ -361,7 +350,6 @@ class CheckoutStockTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void checkout_twoBuyersWithTheSameTwoProductsInOppositeOrder_bothSucceedWithoutDeadlock() throws Exception {
         stripe.meetWhenCreating();
         String first = createProduct(seller, 100.0, 0.0, 2 * ROUNDS);

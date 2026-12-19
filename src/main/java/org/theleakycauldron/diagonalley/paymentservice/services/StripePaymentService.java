@@ -14,6 +14,7 @@ import org.theleakycauldron.diagonalley.paymentservice.exceptions.PaymentStatusN
 import org.theleakycauldron.diagonalley.paymentservice.exceptions.StripeSessionNotCreatedException;
 
 import com.stripe.Stripe;
+import com.stripe.exception.InvalidRequestException;
 import com.stripe.model.checkout.Session;
 import com.stripe.param.checkout.SessionCreateParams;
 
@@ -85,13 +86,38 @@ public class StripePaymentService implements DiagonAlleyPaymentService {
 
     @Override
     public PaymentStatus getPaymentStatus(String sessionId) {
-        Session session;
+        return statusOf(retrieve(sessionId));
+    }
+
+    @Override
+    public PaymentStatus closePaymentSession(String sessionId) {
+        Session session = retrieve(sessionId);
+        PaymentStatus known = statusOf(session);
+        if (known != PaymentStatus.PENDING) {
+            return known;
+        }
+        try {
+            session.expire();
+            return PaymentStatus.FAILED;
+        } catch (InvalidRequestException refused) {
+            // Stripe refuses to expire a session that is no longer open. The buyer may have paid between
+            // the lookup and the expire call, so look again before answering.
+            return statusOf(retrieve(sessionId));
+        } catch (Exception e) {
+            throw new PaymentStatusNotAvailableException("Could not close the payment session at Stripe", e);
+        }
+    }
+
+    private Session retrieve(String sessionId) {
         try {
             Stripe.apiKey = stripeApiKey;
-            session = Session.retrieve(sessionId);
+            return Session.retrieve(sessionId);
         } catch (Exception e) {
             throw new PaymentStatusNotAvailableException("Could not read the payment status from Stripe", e);
         }
+    }
+
+    private static PaymentStatus statusOf(Session session) {
         if ("paid".equals(session.getPaymentStatus())) {
             return PaymentStatus.SUCCESS;
         }
@@ -99,11 +125,6 @@ public class StripePaymentService implements DiagonAlleyPaymentService {
             return PaymentStatus.FAILED;
         }
         return PaymentStatus.PENDING;
-    }
-
-    @Override
-    public PaymentStatus closePaymentSession(String sessionId) {
-        throw new UnsupportedOperationException("Not implemented yet");
     }
 
 }

@@ -485,4 +485,31 @@ class DiagonAlleyProductServiceImplTests {
     void getSellingPrice_throwsWhenIdIsMissing() {
         assertThrows(ProductNotFoundException.class, () -> service.getSellingPrice(null));
     }
+
+    // ---- findProductName ----
+
+    @Test
+    void findProductName_returnsTheNameEvenOfADeletedProduct() {
+        UUID uuid = UUID.randomUUID();
+        ProductJpaEntity deleted = productWithPrice(uuid, 10.0, 0.0, true);
+        deleted.setName("Elder Wand");
+        when(productRepository.findByUuid(uuid)).thenReturn(Optional.of(deleted));
+
+        assertEquals(Optional.of("Elder Wand"), service.findProductName(uuid.toString()));
+    }
+
+    @Test
+    void findProductName_isEmptyForAnUnknownProduct() {
+        UUID uuid = UUID.randomUUID();
+        when(productRepository.findByUuid(uuid)).thenReturn(Optional.empty());
+
+        assertEquals(Optional.empty(), service.findProductName(uuid.toString()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not-a-uuid", "", " "})
+    void findProductName_isEmptyForAMalformedId(String id) {
+        assertEquals(Optional.empty(), service.findProductName(id));
+        verify(productRepository, never()).findByUuid(any());
+    }
 }

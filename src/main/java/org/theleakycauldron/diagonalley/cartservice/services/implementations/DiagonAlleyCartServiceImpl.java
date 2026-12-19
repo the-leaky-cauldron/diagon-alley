@@ -4,12 +4,15 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.fasterxml.uuid.impl.TimeBasedReorderedGenerator;
+import jakarta.persistence.EntityManager;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,6 +26,7 @@ import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyUpdateCartRe
 import org.theleakycauldron.diagonalley.cartservice.entities.Cart;
 import org.theleakycauldron.diagonalley.cartservice.entities.CartItem;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.CartAlreadyEmptyException;
+import org.theleakycauldron.diagonalley.cartservice.exceptions.CartChangedException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.EmptyCartCheckoutException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.InvalidItemQuantityException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoCartFoundException;
@@ -39,8 +43,10 @@ import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
 import org.theleakycauldron.diagonalley.orderservice.services.DiagonAlleyOrderService;
 import org.theleakycauldron.diagonalley.paymentservice.dtos.DiagonAlleyPaymentSessionDTO;
 import org.theleakycauldron.diagonalley.paymentservice.services.DiagonAlleyPaymentService;
+import org.theleakycauldron.diagonalley.productservice.exceptions.ProductNotFoundException;
 import org.theleakycauldron.diagonalley.productservice.services.DiagonAlleyProductService;
 
+@Slf4j
 @Service
 public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
 
@@ -51,7 +57,15 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
     private final DiagonAlleyProductService productService;
     private final DiagonAlleyStockService stockService;
     private final TransactionTemplate transactionTemplate;
+    private final EntityManager entityManager;
     private final TimeBasedReorderedGenerator timeBasedReorderedGenerator;
+
+    // What a cart line was when it was read: product, quantity and unit price
+    private record CartLine(String productId, int quantity, Double unitPrice) {
+        static CartLine of(CartItem item) {
+            return new CartLine(item.getProductId(), item.getQuantity(), item.getUnitPrice());
+        }
+    }
 
     public DiagonAlleyCartServiceImpl(
         DiagonAlleyRDBCartRepository cartRepository,
@@ -61,6 +75,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         DiagonAlleyProductService productService,
         DiagonAlleyStockService stockService,
         TransactionTemplate transactionTemplate,
+        EntityManager entityManager,
         TimeBasedReorderedGenerator timeBasedReorderedGenerator
     ) {
         this.cartRepository = cartRepository;
@@ -70,6 +85,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         this.productService = productService;
         this.stockService = stockService;
         this.transactionTemplate = transactionTemplate;
+        this.entityManager = entityManager;
         this.timeBasedReorderedGenerator = timeBasedReorderedGenerator;
     }
 
@@ -86,18 +102,41 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         // The buyer does not set the price. The product's own selling price is used.
         double unitPrice = productService.getSellingPrice(request.getProductUuid());
 
-        // Checked before a cart is created or changed, so a refused request leaves nothing behind
-        Optional<Cart> existingCart = cartRepository.findCartByUserId(userId);
-        int alreadyInCart = existingCart
-                .flatMap(existing -> existing.getItems().stream()
-                        .filter(item -> item.getProductId().equals(request.getProductUuid()))
-                        .findFirst())
+        // The line is added under the same row lock that checkout takes, so the two cannot collide. If checkout
+        // took the cart in the meantime, the next round starts a new one: the item is never lost.
+        for(int attempt = 0; attempt < 3; attempt++) {
+            // A user without a cart gets one, after the stock check so that a refused request leaves nothing behind.
+            // Outside the transaction: losing the race to create the cart is handled in createCart.
+            if(cartRepository.findCartByUserId(userId).isEmpty()) {
+                requireAvailable(request.getProductUuid(), request.getQuantity());
+                createCart(userId);
+            }
+            DiagonAlleyAddItemToCartResponseDTO response =
+                    transactionTemplate.execute(status -> addToLockedCart(userId, request, unitPrice, now));
+            if(response != null) {
+                return response;
+            }
+        }
+        throw new CartChangedException("The cart keeps changing, please try again");
+
+    }
+
+    // Returns null when the cart is gone: checkout took it between creating it and locking it
+    private DiagonAlleyAddItemToCartResponseDTO addToLockedCart(
+            String userId, DiagonAlleyAddItemToCartRequestDTO request, double unitPrice, LocalDateTime now) {
+
+        Cart cart = readLocked(userId).orElse(null);
+        if(cart == null) {
+            return null;
+        }
+
+        // Checked before the cart is changed, so a refused request leaves nothing behind
+        int alreadyInCart = cart.getItems().stream()
+                .filter(item -> item.getProductId().equals(request.getProductUuid()))
+                .findFirst()
                 .map(CartItem::getQuantity)
                 .orElse(0);
         requireAvailable(request.getProductUuid(), (long) alreadyInCart + request.getQuantity());
-
-        // A user without a cart gets one
-        Cart cart = existingCart.orElseGet(() -> createCart(userId));
 
         // One line per product: adding it again raises the quantity, at today's price
         Optional<CartItem> existingItem = cart.getItems().stream()
@@ -122,30 +161,25 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
 
         Cart updatedCart = cartRepository.save(cart);
 
-
         return DiagonAlleyUtils.convertCartToCartResponseDto(userId, request, updatedCart, unitPrice);
 
     }
 
     @Override
     public DiagonAlleyRemoveItemFromCartResponseDTO removeItemFromCart(String userId, String productId) {
-        
-        Optional<Cart> cartOptional = cartRepository.findCartByUserId(userId);
 
-        if(cartOptional.isEmpty()) {
-            throw new NoCartFoundException("No cart found");
-        }
-        
-        Cart cart = cartOptional.get();
+        return transactionTemplate.execute(status -> {
+            Cart cart = readLocked(userId).orElseThrow(() -> new NoCartFoundException("No cart found"));
 
-        cart.getItems().removeIf(cartItem -> cartItem.getProductId().equals(productId));
+            cart.getItems().removeIf(cartItem -> cartItem.getProductId().equals(productId));
 
-        cart.setUpdatedAt(LocalDateTime.now());
-        recalculateTotal(cart);
+            cart.setUpdatedAt(LocalDateTime.now());
+            recalculateTotal(cart);
 
-        cartRepository.save(cart);
+            cartRepository.save(cart);
 
-        return DiagonAlleyUtils.convertProductToCartResponseDTO(cart.getUuid().toString(), productId);
+            return DiagonAlleyUtils.convertProductToCartResponseDTO(cart.getUuid().toString(), productId);
+        });
     }
 
     @Override
@@ -155,34 +189,36 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
             throw new InvalidItemQuantityException("Quantity cannot be negative");
         }
 
-        Cart cart = cartRepository.findCartByUserId(userId).orElseThrow(() -> new NoCartFoundException("No cart found"));
-        CartItem cartItem = cart.getItems().stream()
-                .filter(item -> item.getProductId().equals(productId))
-                .findFirst()
-                .orElseThrow(() -> new NoItemFoundInCartException("No such item found in cart"));
+        return transactionTemplate.execute(status -> {
+            Cart cart = readLocked(userId).orElseThrow(() -> new NoCartFoundException("No cart found"));
+            CartItem cartItem = cart.getItems().stream()
+                    .filter(item -> item.getProductId().equals(productId))
+                    .findFirst()
+                    .orElseThrow(() -> new NoItemFoundInCartException("No such item found in cart"));
 
-        // Taking a line out always works, even when the stock ran out
-        if (quantity > 0) {
-            requireAvailable(productId, quantity);
-        }
+            // Taking a line out always works, even when the stock ran out
+            if (quantity > 0) {
+                requireAvailable(productId, quantity);
+            }
 
-        LocalDateTime now = LocalDateTime.now();
-        cart.setUpdatedAt(now);
+            LocalDateTime now = LocalDateTime.now();
+            cart.setUpdatedAt(now);
 
-        if (quantity == 0) {
-            // ✅ Explicitly remove the item from the database
-            cartItemRepository.delete(cartItem);
-            cart.getItems().remove(cartItem);
-        } else {
-            cartItem.setQuantity(quantity);
-        }
+            if (quantity == 0) {
+                // ✅ Explicitly remove the item from the database
+                cartItemRepository.delete(cartItem);
+                cart.getItems().remove(cartItem);
+            } else {
+                cartItem.setQuantity(quantity);
+            }
 
-        recalculateTotal(cart);
+            recalculateTotal(cart);
 
-        // ✅ Save cart
-        cartRepository.save(cart);
+            // ✅ Save cart
+            cartRepository.save(cart);
 
-        return DiagonAlleyUtils.convertCartToUpdateCartResponseDTO(cart, productId);
+            return DiagonAlleyUtils.convertCartToUpdateCartResponseDTO(cart, productId);
+        });
 
     }
 
@@ -196,25 +232,23 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
     @Override
     public DiagonAlleyDeleteCartResponseDTO clearCart(String userId) {
 
-        Optional<Cart> cartOptional = cartRepository.findCartByUserId(userId);
-        if(cartOptional.isEmpty()) {
-            throw new CartAlreadyEmptyException("Cart is already empty");
-        }
+        return transactionTemplate.execute(status -> {
+            Cart cart = readLocked(userId).orElseThrow(() -> new CartAlreadyEmptyException("Cart is already empty"));
+            cartRepository.delete(cart);
 
-        Cart cart = cartOptional.get();
-        cartRepository.delete(cart);
-
-        return DiagonAlleyUtils.convertCartToDeleteCartResponseDTO(cart);
+            return DiagonAlleyUtils.convertCartToDeleteCartResponseDTO(cart);
+        });
     }
 
     @Override
     public DiagonAlleyPaymentResponseDTO checkout(String userId) {
 
         /*
-         * 1. Get the cart
-         * 2. Create the payment session by delegating task to payment service
-         * 3. In one transaction: save the order by delegating to order service, and delete the cart
-         * 
+         * 1. Get the cart and check that every product still exists and is in stock
+         * 2. Create the payment session by delegating task to payment service. No transaction is open.
+         * 3. In one transaction: lock the cart and compare it with what Stripe was asked to charge, take the
+         *    stock, save the order by delegating to order service, and delete the cart
+         * Whatever fails after step 2 closes the payment session: the buyer never got the link.
          */
 
         LocalDateTime now = LocalDateTime.now();
@@ -230,17 +264,21 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
             throw new EmptyCartCheckoutException("Cannot check out an empty cart");
         }
 
-        double totalPrice = cart.getTotalPrice();
-        List<CartItem> cartItems = cart.getItems();
+        List<CartLine> lines = cart.getItems().stream().map(CartLine::of).toList();
+        // Billed for the lines that are sent to Stripe, never for the stored total
+        double totalPrice = totalOf(lines);
+
+        // An early answer, before Stripe is bothered. Another buyer can still be faster: the take below decides.
+        lines.forEach(this::requireOrderable);
 
         Order order = Order.builder()
                         .userId(userId)
                         .billAmount(totalPrice)
-                        .orderItems(cartItems.stream().map(cartItem -> OrderItem.builder()
-                                                                    .productId(cartItem.getProductId())
-                                                                    .quantity(cartItem.getQuantity())
-                                                                    .unitPrice(cartItem.getUnitPrice())
-                                                                    .totalPrice(cartItem.getQuantity() * cartItem.getUnitPrice())
+                        .orderItems(lines.stream().map(line -> OrderItem.builder()
+                                                                    .productId(line.productId())
+                                                                    .quantity(line.quantity())
+                                                                    .unitPrice(line.unitPrice())
+                                                                    .totalPrice(line.quantity() * line.unitPrice())
                                                                     .build()
                                     ).collect(Collectors.toList())
                         )
@@ -257,15 +295,77 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         DiagonAlleyPaymentSessionDTO paymentSession = paymentService.createPaymentSession(order);
         order.setStripeSessionId(paymentSession.getSessionId());
 
-        // Order and cart deletion succeed or fail together
-        transactionTemplate.executeWithoutResult(status -> {
-            orderService.createOrder(order);
-            cartRepository.delete(cart);
-        });
+        try {
+            transactionTemplate.executeWithoutResult(status -> placeOrder(userId, order, lines));
+        } catch(RuntimeException | Error e) {
+            closeSessionQuietly(paymentSession.getSessionId());
+            throw e;
+        }
 
         return DiagonAlleyPaymentResponseDTO.builder()
                     .paymentLink(paymentSession.getPaymentLink())
                     .build();
+    }
+
+    // Everything that must succeed or fail together, in one transaction
+    private void placeOrder(String userId, Order order, List<CartLine> expectedLines) {
+
+        Cart cart = readLocked(userId).orElseThrow(() -> new NoCartFoundException("No cart found"));
+
+        // The lock stops adds and a second checkout. What Stripe was asked to charge must still be what is in the cart.
+        List<CartLine> currentLines = cart.getItems().stream().map(CartLine::of).sorted(BY_PRODUCT).toList();
+        if(!currentLines.equals(expectedLines.stream().sorted(BY_PRODUCT).toList())) {
+            throw new CartChangedException("The cart was changed while the payment was prepared, please check it and try again");
+        }
+
+        // Always in product-id order, so that two checkouts cannot wait for each other
+        expectedLines.stream().sorted(BY_PRODUCT).forEach(line -> {
+            if(!takeStock(line)) {
+                throw new InsufficientStockException("Not enough stock for " + labelOf(line.productId())
+                        + ": " + line.quantity() + " wanted");
+            }
+        });
+
+        orderService.createOrder(order);
+        cartRepository.delete(cart);
+    }
+
+    // The product-id order (as text): the same everywhere stock is taken or returned
+    private static final Comparator<CartLine> BY_PRODUCT = Comparator.comparing(line -> productUuid(line.productId()).toString());
+
+    private boolean takeStock(CartLine line) {
+        return stockService.takeStock(productUuid(line.productId()), line.quantity());
+    }
+
+    private static UUID productUuid(String productId) {
+        try {
+            return UUID.fromString(productId);
+        } catch(IllegalArgumentException e) {
+            throw new InsufficientStockException("Product " + productId + " is no longer available");
+        }
+    }
+
+    private void requireOrderable(CartLine line) {
+        try {
+            productService.getSellingPrice(line.productId());
+        } catch(ProductNotFoundException e) {
+            throw new InsufficientStockException(labelOf(line.productId()) + " is no longer available");
+        }
+        requireAvailable(line.productId(), line.quantity());
+    }
+
+    // The session was created but the order was not stored. A failure to close it must not hide the first error.
+    private void closeSessionQuietly(String sessionId) {
+        try {
+            paymentService.closePaymentSession(sessionId);
+        } catch(RuntimeException e) {
+            log.error("Could not close payment session {} after the checkout failed", sessionId, e);
+        }
+    }
+
+    // The product's name, or its id when no name can be found
+    private String labelOf(String productId) {
+        return productService.findProductName(productId).map(name -> "product '" + name + "'").orElse("product " + productId);
     }
 
     private Cart findOrCreateCart(String userId) {
@@ -295,17 +395,29 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         // A cart line holds an int, so it never takes more than that, however large the stock is
         long available = Math.min(stockService.getAvailableQuantity(productId), Integer.MAX_VALUE);
         if (wanted > available) {
-            throw new InsufficientStockException("Not enough stock for product " + productId
+            throw new InsufficientStockException("Not enough stock for " + labelOf(productId)
                     + ": " + wanted + " wanted, " + available + " available");
         }
     }
 
     // The total always comes from the lines, so it cannot drift from them
     private void recalculateTotal(Cart cart) {
+        cart.setTotalPrice(totalOf(cart.getItems().stream().map(CartLine::of).toList()));
+    }
+
+    // The one calculation of a total: exact, 2 decimals, half-up. Also what an order is billed.
+    private static double totalOf(List<CartLine> lines) {
         BigDecimal total = BigDecimal.ZERO;
-        for(CartItem item : cart.getItems()) {
-            total = total.add(BigDecimal.valueOf(item.getUnitPrice()).multiply(BigDecimal.valueOf(item.getQuantity())));
+        for(CartLine line : lines) {
+            total = total.add(BigDecimal.valueOf(line.unitPrice()).multiply(BigDecimal.valueOf(line.quantity())));
         }
-        cart.setTotalPrice(total.setScale(2, RoundingMode.HALF_UP).doubleValue());
+        return total.setScale(2, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    // Every change of a cart starts here, inside a transaction: the row lock that checkout takes too, on what the
+    // database holds now. A cart loaded earlier in this request would still show its old lines.
+    private Optional<Cart> readLocked(String userId) {
+        entityManager.clear();
+        return cartRepository.findLockedByUserId(userId);
     }
 }

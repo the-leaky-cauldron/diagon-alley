@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 
 import org.theleakycauldron.diagonalley.cartservice.exceptions.CartAlreadyEmptyException;
+import org.theleakycauldron.diagonalley.cartservice.exceptions.CartChangedException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.EmptyCartCheckoutException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.InvalidItemQuantityException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoCartFoundException;
@@ -34,6 +35,13 @@ public class CartServiceControllerAdvices {
 
 	@ExceptionHandler(EmptyCartCheckoutException.class)
 	public ResponseEntity<ErrorResponse> emptyCartCheckout(EmptyCartCheckoutException ex) {
+		return ResponseEntity.status(409)
+				.body(ErrorResponse
+						.create(ex, HttpStatusCode.valueOf(409), ex.getMessage()));
+	}
+
+	@ExceptionHandler(CartChangedException.class)
+	public ResponseEntity<ErrorResponse> cartChanged(CartChangedException ex) {
 		return ResponseEntity.status(409)
 				.body(ErrorResponse
 						.create(ex, HttpStatusCode.valueOf(409), ex.getMessage()));

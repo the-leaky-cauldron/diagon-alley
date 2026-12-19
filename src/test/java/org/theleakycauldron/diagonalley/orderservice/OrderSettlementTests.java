@@ -18,7 +18,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -108,15 +107,9 @@ class OrderSettlementTests extends AbstractApiTests {
         return mvc.perform(get("/payment/success").param("orderId", orderUuid));
     }
 
-    /** One timer run. It may report a failed order after handling the others; these tests look at what it settled. */
+    /** One timer run. It does not throw: a failing order is logged and the others are still settled. */
     private void runTimer() {
-        try {
-            scheduler.settleExpiredOrders();
-        } catch (UnsupportedOperationException notBuiltYet) {
-            throw notBuiltYet;
-        } catch (RuntimeException ignored) {
-            // see above
-        }
+        scheduler.settleExpiredOrders();
     }
 
     private Callable<Integer> failureCallbackStatus(String orderUuid) {
@@ -138,7 +131,6 @@ class OrderSettlementTests extends AbstractApiTests {
 
     @ParameterizedTest
     @EnumSource(value = OrderStatus.class, names = {"CREATED", "PAYMENT_PENDING"})
-    @Disabled("5b: checkout")
     void failureCallback_forAnOpenOrder_closesTheSessionCancelsTheOrderAndReturnsTheStock(OrderStatus open) throws Exception {
         Placed placed = place(10, 3);
         forceStatus(placed.order(), open);
@@ -153,7 +145,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void failureCallback_calledTwice_returnsTheStockOnceAndSendsOneEvent() throws Exception {
         Placed placed = place(10, 3);
 
@@ -166,7 +157,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void failureCallback_forACancelledOrder_returns200AndChangesNothing() throws Exception {
         Placed placed = place(10, 3);
         failureCallback(placed.order()).andExpect(status().isOk());
@@ -180,7 +170,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void failureCallback_forAPaidOrder_returns409AndKeepsTheStockTaken() throws Exception {
         Placed placed = place(10, 3);
         forceStatus(placed.order(), OrderStatus.PAYMENT_COMPLETED);
@@ -194,7 +183,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void failureCallback_whenStripeSaysItWasPaid_completesTheOrderKeepsTheStockAndReturns409() throws Exception {
         Placed placed = place(10, 3);
         when(paymentService.closePaymentSession(placed.session())).thenReturn(PaymentStatus.SUCCESS);
@@ -208,7 +196,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void failureCallback_whenStripeCannotBeReached_returns502AndChangesNothing() throws Exception {
         Placed placed = place(10, 3);
         clearInvocations(kafkaTemplate);
@@ -223,7 +210,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void failureCallback_forAnOpenOrderWithoutASession_cancelsItWithoutAskingStripe() throws Exception {
         Placed placed = place(10, 3);
         removeSession(placed.order());
@@ -238,7 +224,6 @@ class OrderSettlementTests extends AbstractApiTests {
     // ---- GET /payment/success ----
 
     @Test
-    @Disabled("5b: checkout")
     void successCallback_forAnOpenOrderStripeSaysIsPaid_completesItAndKeepsTheStock() throws Exception {
         Placed placed = place(10, 3);
         when(paymentService.getPaymentStatus(placed.session())).thenReturn(PaymentStatus.SUCCESS);
@@ -250,7 +235,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void successCallback_forAnOpenOrderStripeSaysIsNotPaid_returns409AndChangesNothing() throws Exception {
         Placed placed = place(10, 3);
         clearInvocations(kafkaTemplate);
@@ -263,7 +247,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void successCallback_forACancelledOrder_returns409AndItStaysCancelled() throws Exception {
         Placed placed = place(10, 3);
         failureCallback(placed.order()).andExpect(status().isOk());
@@ -277,7 +260,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void successCallback_forAPaidOrder_returns200AndChangesNothing() throws Exception {
         Placed placed = place(10, 3);
         when(paymentService.getPaymentStatus(placed.session())).thenReturn(PaymentStatus.SUCCESS);
@@ -295,7 +277,6 @@ class OrderSettlementTests extends AbstractApiTests {
 
     @ParameterizedTest
     @EnumSource(value = OrderStatus.class, names = {"CREATED", "PAYMENT_PENDING"})
-    @Disabled("5b: checkout")
     void timer_cancelsAnExpiredOrderAndReturnsTheStock(OrderStatus open) throws Exception {
         Placed placed = place(10, 3);
         forceStatus(placed.order(), open);
@@ -312,7 +293,6 @@ class OrderSettlementTests extends AbstractApiTests {
 
     @ParameterizedTest
     @EnumSource(value = OrderStatus.class, names = {"CREATED", "PAYMENT_PENDING"})
-    @Disabled("5b: checkout")
     void timer_completesAPaidOrderAndKeepsTheStock(OrderStatus open) throws Exception {
         Placed placed = place(10, 3);
         forceStatus(placed.order(), open);
@@ -328,7 +308,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void timer_leavesAnOrderAloneWhileStripeStillHasItOpen() throws Exception {
         Placed placed = place(10, 3);
         ageOrder(placed.order(), OLD);
@@ -344,7 +323,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void timer_ignoresAnOrderThatIsTooYoung() throws Exception {
         Placed placed = place(10, 3);
         ageOrder(placed.order(), YOUNG);
@@ -361,7 +339,6 @@ class OrderSettlementTests extends AbstractApiTests {
 
     @ParameterizedTest
     @EnumSource(value = OrderStatus.class, names = {"PAYMENT_COMPLETED", "CANCELLED"})
-    @Disabled("5b: checkout")
     void timer_ignoresAnOrderThatIsAlreadyPaidOrCancelled(OrderStatus closed) throws Exception {
         Placed placed = place(10, 3);
         forceStatus(placed.order(), closed);
@@ -379,7 +356,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void timer_cancelsAnOldOpenOrderWithoutASessionWithoutAskingStripe() throws Exception {
         Placed placed = place(10, 3);
         removeSession(placed.order());
@@ -397,7 +373,6 @@ class OrderSettlementTests extends AbstractApiTests {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 1, 2})
-    @Disabled("5b: checkout")
     void timer_whenStripeFailsForOneOrder_stillSettlesTheOthers(int failingIndex) throws Exception {
         List<Placed> orders = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
@@ -427,7 +402,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void timer_runTwice_changesNothingTheSecondTime() throws Exception {
         Placed placed = place(10, 3);
         ageOrder(placed.order(), OLD);
@@ -445,7 +419,6 @@ class OrderSettlementTests extends AbstractApiTests {
     // ---- exactly once, whatever runs together ----
 
     @Test
-    @Disabled("5b: checkout")
     void failureCallbackTwiceThenTheTimer_returnTheStockOnce() throws Exception {
         Placed placed = place(10, 3);
         ageOrder(placed.order(), OLD);
@@ -462,7 +435,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void theTimerThenTheFailureCallback_returnTheStockOnce() throws Exception {
         Placed placed = place(10, 3);
         ageOrder(placed.order(), OLD);
@@ -479,7 +451,6 @@ class OrderSettlementTests extends AbstractApiTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"callback+callback", "callback+timer", "callback+callback+timer"})
-    @Disabled("5b: checkout")
     void failureCallbackAndTimerAtTheSameMoment_returnTheStockExactlyOnce(String mix) throws Exception {
         Rendezvous meeting = new Rendezvous();
         String[] parts = mix.split("\\+");
@@ -524,7 +495,6 @@ class OrderSettlementTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void successCallbackAndTimerAtTheSameMoment_completeThePaidOrderOnce() throws Exception {
         Rendezvous meeting = new Rendezvous();
         List<String> problems = new ArrayList<>();
@@ -560,7 +530,6 @@ class OrderSettlementTests extends AbstractApiTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"callback", "timer"})
-    @Disabled("5b: checkout")
     void statusEvent_isSentOnlyAfterTheChangeIsCommitted(String trigger) throws Exception {
         Placed placed = place(10, 3);
         ageOrder(placed.order(), OLD);

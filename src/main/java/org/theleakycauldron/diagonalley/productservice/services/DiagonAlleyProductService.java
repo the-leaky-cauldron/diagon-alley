@@ -1,5 +1,7 @@
 package org.theleakycauldron.diagonalley.productservice.services;
 
+import java.util.Optional;
+
 import org.theleakycauldron.diagonalley.productservice.dtos.DiagonAlleyCreateCategoryRequestDTO;
 import org.theleakycauldron.diagonalley.productservice.dtos.DiagonAlleyCreateCategoryResponseDTO;
 import org.theleakycauldron.diagonalley.productservice.dtos.DiagonAlleyCreateProductRequestDTO;
@@ -28,4 +30,7 @@ public interface DiagonAlleyProductService {
      *         if the id is malformed, unknown or the product is deleted
      */
     double getSellingPrice(String productUuid);
+
+    /** The name of a product, deleted or not; empty when the id is malformed or unknown. */
+    Optional<String> findProductName(String productUuid);
 }

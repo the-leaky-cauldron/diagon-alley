@@ -20,7 +20,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -217,7 +216,6 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void closePaymentSession_expiresAnOpenSession_andReportsItClosed() throws Exception {
         Session session = expirableSession();
 
@@ -227,7 +225,6 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void closePaymentSession_forASessionThatAlreadyExpired_reportsItClosed() throws Exception {
         Session session = mock(Session.class);
         when(session.getPaymentStatus()).thenReturn("unpaid");
@@ -240,7 +237,6 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void closePaymentSession_forAPaidSession_reportsSuccessAndDoesNotExpireIt() throws Exception {
         Session session = mock(Session.class);
         when(session.getPaymentStatus()).thenReturn("paid");
@@ -253,7 +249,6 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void closePaymentSession_whenStripeWillNotCloseAnUnpaidSession_reportsPending() throws Exception {
         Session session = mock(Session.class);
         when(session.getPaymentStatus()).thenReturn("unpaid");
@@ -265,7 +260,50 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
+    void closePaymentSession_whenTheBuyerPaysBetweenTheLookupAndTheExpiry_looksAgainAndReportsSuccess() throws Exception {
+        // Open at the lookup, then paid: Stripe refuses to expire it, and the second lookup shows the payment
+        Session open = mock(Session.class);
+        when(open.getPaymentStatus()).thenReturn("unpaid");
+        when(open.getStatus()).thenReturn("open");
+        when(open.expire()).thenThrow(stripeRefuses());
+        Session paid = mock(Session.class);
+        when(paid.getPaymentStatus()).thenReturn("paid");
+        when(paid.getStatus()).thenReturn("complete");
+        sessionStatic.when(() -> Session.retrieve("cs_test_123")).thenReturn(open, paid);
+
+        assertEquals(PaymentStatus.SUCCESS, service.closePaymentSession("cs_test_123"));
+
+        verify(open).expire();
+        sessionStatic.verify(() -> Session.retrieve("cs_test_123"), org.mockito.Mockito.times(2));
+    }
+
+    @Test
+    void closePaymentSession_whenTheSessionExpiresByItselfBetweenTheLookupAndTheExpiry_reportsClosed() throws Exception {
+        Session open = mock(Session.class);
+        when(open.getPaymentStatus()).thenReturn("unpaid");
+        when(open.getStatus()).thenReturn("open");
+        when(open.expire()).thenThrow(stripeRefuses());
+        Session expired = mock(Session.class);
+        when(expired.getPaymentStatus()).thenReturn("unpaid");
+        when(expired.getStatus()).thenReturn("expired");
+        sessionStatic.when(() -> Session.retrieve("cs_test_123")).thenReturn(open, expired);
+
+        assertEquals(PaymentStatus.FAILED, service.closePaymentSession("cs_test_123"));
+    }
+
+    @Test
+    void closePaymentSession_whenStripeCannotBeReachedForTheSecondLookup_throws() throws Exception {
+        Session open = mock(Session.class);
+        when(open.getPaymentStatus()).thenReturn("unpaid");
+        when(open.getStatus()).thenReturn("open");
+        when(open.expire()).thenThrow(stripeRefuses());
+        sessionStatic.when(() -> Session.retrieve("cs_test_123"))
+                .thenReturn(open).thenThrow(new ApiConnectionException("network down"));
+
+        assertThrows(PaymentStatusNotAvailableException.class, () -> service.closePaymentSession("cs_test_123"));
+    }
+
+    @Test
     void closePaymentSession_whenStripeCannotBeReachedForTheLookup_throws() {
         sessionStatic.when(() -> Session.retrieve("cs_test_123"))
                 .thenThrow(new ApiConnectionException("network down"));
@@ -277,7 +315,6 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void closePaymentSession_whenStripeCannotBeReachedForTheExpiry_throwsInsteadOfReportingClosed() throws Exception {
         Session session = mock(Session.class);
         when(session.getPaymentStatus()).thenReturn("unpaid");
@@ -292,7 +329,6 @@ class StripePaymentServiceTests {
     }
 
     @Test
-    @Disabled("5b: checkout")
     void closePaymentSession_usesTheConfiguredApiKey() throws Exception {
         expirableSession();
 

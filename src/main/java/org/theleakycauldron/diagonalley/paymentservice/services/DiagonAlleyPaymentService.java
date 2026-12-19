@@ -14,6 +14,13 @@ public interface DiagonAlleyPaymentService {
      */
     PaymentStatus getPaymentStatus(String sessionId);
 
+    /**
+     * Closes the session so that it can no longer be paid, unless it was paid before.
+     * @return FAILED when the session is now closed or was already expired, SUCCESS when it had been paid,
+     *         PENDING when Stripe will not close it and it is not paid
+     * @throws org.theleakycauldron.diagonalley.paymentservice.exceptions.PaymentStatusNotAvailableException
+     *         if the provider cannot be reached
+     */
     PaymentStatus closePaymentSession(String sessionId);
 
 }

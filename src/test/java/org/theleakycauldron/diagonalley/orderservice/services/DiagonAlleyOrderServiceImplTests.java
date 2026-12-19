@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -19,11 +23,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.theleakycauldron.diagonalley.inventoryservice.services.DiagonAlleyStockService;
 import org.theleakycauldron.diagonalley.orderservice.dtos.DiagonAlleyCreateOrderResponseDTO;
+import org.theleakycauldron.diagonalley.orderservice.dtos.DiagonAlleyOrderLineDTO;
 import org.theleakycauldron.diagonalley.orderservice.dtos.DiagonAlleyGetOrderListResponseDTO;
 import org.theleakycauldron.diagonalley.orderservice.dtos.DiagonAlleyGetOrderResponseDTO;
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
@@ -40,6 +50,7 @@ import org.theleakycauldron.diagonalley.paymentservice.services.DiagonAlleyPayme
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.EnumSource.Mode;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @ExtendWith(MockitoExtension.class)
 class DiagonAlleyOrderServiceImplTests {
@@ -53,11 +64,19 @@ class DiagonAlleyOrderServiceImplTests {
     @Mock
     private DiagonAlleyPaymentService paymentService;
 
+    @Mock
+    private DiagonAlleyStockService stockService;
+
+    private PlatformTransactionManager transactionManager;
+
     private DiagonAlleyOrderServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new DiagonAlleyOrderServiceImpl(orderRepository, kafkaTemplate, paymentService);
+        transactionManager = org.mockito.Mockito.mock(PlatformTransactionManager.class);
+        org.mockito.Mockito.lenient().when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        service = new DiagonAlleyOrderServiceImpl(orderRepository, kafkaTemplate, paymentService, stockService,
+                new TransactionTemplate(transactionManager));
     }
 
     @Test
@@ -240,13 +259,15 @@ class DiagonAlleyOrderServiceImplTests {
         Order order = order(OrderStatus.CREATED, "cs_1");
         when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
         when(paymentService.getPaymentStatus("cs_1")).thenReturn(PaymentStatus.SUCCESS);
+        when(orderRepository.changeStatusIfOpen(eq(order.getUuid()), eq(OrderStatus.PAYMENT_COMPLETED), any())).thenReturn(1);
         stubKafka();
 
         double amount = service.confirmPayment(order.getUuid().toString());
 
         assertEquals(250.0, amount);
         assertEquals(OrderStatus.PAYMENT_COMPLETED, order.getOrderStatus());
-        verify(orderRepository).save(order);
+        verify(orderRepository).changeStatusIfOpen(eq(order.getUuid()), eq(OrderStatus.PAYMENT_COMPLETED), any());
+        verify(stockService, never()).returnStock(any(), anyInt());
         verify(kafkaTemplate).send(eq("order-status-changed"), any(String.class));
     }
 
@@ -316,29 +337,285 @@ class DiagonAlleyOrderServiceImplTests {
         assertThrows(CannotModifyDeletedOrderException.class, () -> service.confirmPayment(order.getUuid().toString()));
     }
 
+    @Test
+    void confirmPayment_forACancelledOrder_throwsWithoutAskingStripe() {
+        Order order = order(OrderStatus.CANCELLED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+
+        assertThrows(PaymentNotCompletedException.class, () -> service.confirmPayment(order.getUuid().toString()));
+
+        verify(paymentService, never()).getPaymentStatus(any());
+        verify(orderRepository, never()).changeStatusIfOpen(any(), any(), any());
+    }
+
+    @Test
+    void confirmPayment_whenAnotherCallerCompletedItFirst_answersAsPaidWithoutASecondEvent() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1")).thenReturn(PaymentStatus.SUCCESS);
+        when(orderRepository.changeStatusIfOpen(any(), any(), any())).thenReturn(0);
+        when(orderRepository.findStatusByUuid(order.getUuid())).thenReturn(Optional.of(OrderStatus.PAYMENT_COMPLETED));
+
+        assertEquals(250.0, service.confirmPayment(order.getUuid().toString()));
+
+        verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
+    }
+
+    @Test
+    void confirmPayment_whenAnotherCallerCancelledItFirst_throws() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1")).thenReturn(PaymentStatus.SUCCESS);
+        when(orderRepository.changeStatusIfOpen(any(), any(), any())).thenReturn(0);
+        when(orderRepository.findStatusByUuid(order.getUuid())).thenReturn(Optional.of(OrderStatus.CANCELLED));
+
+        assertThrows(PaymentNotCompletedException.class, () -> service.confirmPayment(order.getUuid().toString()));
+    }
+
+    // ---- ending an unpaid order ----
+
+    private static final String PRODUCT_A = "00000000-0000-4000-8000-00000000000a";
+    private static final String PRODUCT_B = "ffffffff-0000-4000-8000-00000000000b";
+
     @ParameterizedTest
     @EnumSource(value = OrderStatus.class, names = {"CREATED", "PAYMENT_PENDING"})
-    void markPaymentFailed_changesAnOrderThatIsStillUnpaid(OrderStatus before) {
+    void markPaymentFailed_cancelsAnOpenOrderReturnsItsStockInProductOrderAndSendsOneEvent(OrderStatus before) {
         Order order = order(before, "cs_1");
         when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.closePaymentSession("cs_1")).thenReturn(PaymentStatus.FAILED);
+        when(orderRepository.changeStatusIfOpen(eq(order.getUuid()), eq(OrderStatus.CANCELLED), any())).thenReturn(1);
+        // Stored in the wrong order on purpose
+        when(orderRepository.findLinesByOrderUuid(order.getUuid())).thenReturn(List.of(
+                new DiagonAlleyOrderLineDTO(PRODUCT_B, 2), new DiagonAlleyOrderLineDTO(PRODUCT_A, 5)));
         stubKafka();
 
         service.markPaymentFailed(order.getUuid().toString());
 
-        assertEquals(OrderStatus.PAYMENT_PENDING, order.getOrderStatus());
-        verify(orderRepository).save(order);
+        assertEquals(OrderStatus.CANCELLED, order.getOrderStatus());
+        InOrder inOrder = inOrder(stockService);
+        inOrder.verify(stockService).returnStock(UUID.fromString(PRODUCT_A), 5);
+        inOrder.verify(stockService).returnStock(UUID.fromString(PRODUCT_B), 2);
+        verify(kafkaTemplate).send(eq("order-status-changed"), argThat((String message) -> message.contains("CANCELLED")));
+        verify(transactionManager).commit(any());
+    }
+
+    @Test
+    void markPaymentFailed_whenStockCannotBeReturned_rollsBackAndSendsNoEvent() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.closePaymentSession("cs_1")).thenReturn(PaymentStatus.FAILED);
+        when(orderRepository.changeStatusIfOpen(any(), any(), any())).thenReturn(1);
+        when(orderRepository.findLinesByOrderUuid(order.getUuid())).thenReturn(List.of(new DiagonAlleyOrderLineDTO(PRODUCT_A, 5)));
+        doThrow(new IllegalStateException("database went away")).when(stockService).returnStock(any(), anyInt());
+
+        assertThrows(IllegalStateException.class, () -> service.markPaymentFailed(order.getUuid().toString()));
+
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
+        verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
+        assertEquals(OrderStatus.CREATED, order.getOrderStatus());
+    }
+
+    @Test
+    void markPaymentFailed_forAnOpenOrderWithoutASession_cancelsItWithoutAskingStripe() {
+        Order order = order(OrderStatus.CREATED, null);
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(orderRepository.changeStatusIfOpen(eq(order.getUuid()), eq(OrderStatus.CANCELLED), any())).thenReturn(1);
+        stubKafka();
+
+        service.markPaymentFailed(order.getUuid().toString());
+
+        verify(paymentService, never()).closePaymentSession(any());
+        assertEquals(OrderStatus.CANCELLED, order.getOrderStatus());
+    }
+
+    @Test
+    void markPaymentFailed_forACancelledOrder_changesNothingAndDoesNotThrow() {
+        Order order = order(OrderStatus.CANCELLED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+
+        service.markPaymentFailed(order.getUuid().toString());
+
+        verify(paymentService, never()).closePaymentSession(any());
+        verify(orderRepository, never()).changeStatusIfOpen(any(), any(), any());
+        verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
     }
 
     @ParameterizedTest
-    @EnumSource(value = OrderStatus.class, mode = Mode.EXCLUDE, names = {"CREATED", "PAYMENT_PENDING"})
-    void markPaymentFailed_refusesAnyOtherStatusAndChangesNothing(OrderStatus before) {
+    @EnumSource(value = OrderStatus.class, mode = Mode.EXCLUDE, names = {"CREATED", "PAYMENT_PENDING", "CANCELLED"})
+    void markPaymentFailed_refusesAPaidOrAnyOtherStatusAndChangesNothing(OrderStatus before) {
         Order order = order(before, "cs_1");
         when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
 
         assertThrows(InvalidOrderStatusChangeException.class, () -> service.markPaymentFailed(order.getUuid().toString()));
 
         assertEquals(before, order.getOrderStatus());
-        verify(orderRepository, never()).save(any());
+        verify(paymentService, never()).closePaymentSession(any());
+        verify(orderRepository, never()).changeStatusIfOpen(any(), any(), any());
         verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
+    }
+
+    @Test
+    void markPaymentFailed_whenStripeSaysPaid_completesTheOrderKeepsTheStockAndThrows() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.closePaymentSession("cs_1")).thenReturn(PaymentStatus.SUCCESS);
+        when(orderRepository.changeStatusIfOpen(eq(order.getUuid()), eq(OrderStatus.PAYMENT_COMPLETED), any())).thenReturn(1);
+        stubKafka();
+
+        assertThrows(InvalidOrderStatusChangeException.class, () -> service.markPaymentFailed(order.getUuid().toString()));
+
+        assertEquals(OrderStatus.PAYMENT_COMPLETED, order.getOrderStatus());
+        verify(stockService, never()).returnStock(any(), anyInt());
+        verify(kafkaTemplate).send(eq("order-status-changed"), argThat((String message) -> message.contains("PAYMENT_COMPLETED")));
+    }
+
+    @Test
+    void markPaymentFailed_whenStripeWillNotCloseTheSession_throwsAndChangesNothing() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.closePaymentSession("cs_1")).thenReturn(PaymentStatus.PENDING);
+
+        assertThrows(InvalidOrderStatusChangeException.class, () -> service.markPaymentFailed(order.getUuid().toString()));
+
+        assertEquals(OrderStatus.CREATED, order.getOrderStatus());
+        verify(orderRepository, never()).changeStatusIfOpen(any(), any(), any());
+        verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
+    }
+
+    @Test
+    void markPaymentFailed_whenStripeCannotBeReached_throwsAndChangesNothing() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.closePaymentSession("cs_1"))
+                .thenThrow(new PaymentStatusNotAvailableException("stripe down", new RuntimeException()));
+
+        assertThrows(PaymentStatusNotAvailableException.class, () -> service.markPaymentFailed(order.getUuid().toString()));
+
+        verify(orderRepository, never()).changeStatusIfOpen(any(), any(), any());
+        verify(stockService, never()).returnStock(any(), anyInt());
+    }
+
+    @Test
+    void markPaymentFailed_whenAnotherCallerCancelledItFirst_answersAsCancelledWithoutStockOrEvent() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.closePaymentSession("cs_1")).thenReturn(PaymentStatus.FAILED);
+        when(orderRepository.changeStatusIfOpen(any(), any(), any())).thenReturn(0);
+        when(orderRepository.findStatusByUuid(order.getUuid())).thenReturn(Optional.of(OrderStatus.CANCELLED));
+
+        service.markPaymentFailed(order.getUuid().toString());
+
+        verify(stockService, never()).returnStock(any(), anyInt());
+        verify(kafkaTemplate, never()).send(any(String.class), any(String.class));
+    }
+
+    @Test
+    void markPaymentFailed_whenAnotherCallerCompletedItFirst_throws() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.closePaymentSession("cs_1")).thenReturn(PaymentStatus.FAILED);
+        when(orderRepository.changeStatusIfOpen(any(), any(), any())).thenReturn(0);
+        when(orderRepository.findStatusByUuid(order.getUuid())).thenReturn(Optional.of(OrderStatus.PAYMENT_COMPLETED));
+
+        assertThrows(InvalidOrderStatusChangeException.class, () -> service.markPaymentFailed(order.getUuid().toString()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"send throws", "future fails"})
+    void markPaymentFailed_whenTheEventCannotBeSent_keepsTheChangeAndDoesNotThrow(String how) {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.closePaymentSession("cs_1")).thenReturn(PaymentStatus.FAILED);
+        when(orderRepository.changeStatusIfOpen(any(), any(), any())).thenReturn(1);
+        if (how.equals("send throws")) {
+            when(kafkaTemplate.send(eq("order-status-changed"), any(String.class))).thenThrow(new IllegalStateException("broker down"));
+        } else {
+            when(kafkaTemplate.send(eq("order-status-changed"), any(String.class)))
+                    .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
+        }
+
+        service.markPaymentFailed(order.getUuid().toString());
+
+        assertEquals(OrderStatus.CANCELLED, order.getOrderStatus());
+        verify(transactionManager).commit(any());
+    }
+
+    // ---- the timer, one order ----
+
+    @Test
+    void settleExpiredOrder_cancelsAnOrderWhoseSessionExpired() {
+        Order order = order(OrderStatus.PAYMENT_PENDING, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1")).thenReturn(PaymentStatus.FAILED);
+        when(orderRepository.changeStatusIfOpen(eq(order.getUuid()), eq(OrderStatus.CANCELLED), any())).thenReturn(1);
+        stubKafka();
+
+        service.settleExpiredOrder(order.getUuid().toString());
+
+        assertEquals(OrderStatus.CANCELLED, order.getOrderStatus());
+        verify(orderRepository).findLinesByOrderUuid(order.getUuid());
+    }
+
+    @Test
+    void settleExpiredOrder_completesAPaidOrder() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1")).thenReturn(PaymentStatus.SUCCESS);
+        when(orderRepository.changeStatusIfOpen(eq(order.getUuid()), eq(OrderStatus.PAYMENT_COMPLETED), any())).thenReturn(1);
+        stubKafka();
+
+        service.settleExpiredOrder(order.getUuid().toString());
+
+        assertEquals(OrderStatus.PAYMENT_COMPLETED, order.getOrderStatus());
+        verify(stockService, never()).returnStock(any(), anyInt());
+    }
+
+    @Test
+    void settleExpiredOrder_leavesAnOrderAloneWhileStripeStillHasItOpen() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1")).thenReturn(PaymentStatus.PENDING);
+
+        service.settleExpiredOrder(order.getUuid().toString());
+
+        verify(orderRepository, never()).changeStatusIfOpen(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, mode = Mode.EXCLUDE, names = {"CREATED", "PAYMENT_PENDING"})
+    void settleExpiredOrder_ignoresAnOrderThatIsNotOpen(OrderStatus status) {
+        Order order = order(status, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+
+        service.settleExpiredOrder(order.getUuid().toString());
+
+        verify(paymentService, never()).getPaymentStatus(any());
+        verify(orderRepository, never()).changeStatusIfOpen(any(), any(), any());
+    }
+
+    @Test
+    void settleExpiredOrder_cancelsAnOpenOrderWithoutASessionWithoutAskingStripe() {
+        Order order = order(OrderStatus.CREATED, null);
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(orderRepository.changeStatusIfOpen(eq(order.getUuid()), eq(OrderStatus.CANCELLED), any())).thenReturn(1);
+        stubKafka();
+
+        service.settleExpiredOrder(order.getUuid().toString());
+
+        verify(paymentService, never()).getPaymentStatus(any());
+        assertEquals(OrderStatus.CANCELLED, order.getOrderStatus());
+    }
+
+    @Test
+    void settleExpiredOrder_whenStripeCannotBeReached_throws() {
+        Order order = order(OrderStatus.CREATED, "cs_1");
+        when(orderRepository.findOrderByUuid(order.getUuid())).thenReturn(Optional.of(order));
+        when(paymentService.getPaymentStatus("cs_1"))
+                .thenThrow(new PaymentStatusNotAvailableException("stripe down", new RuntimeException()));
+
+        assertThrows(PaymentStatusNotAvailableException.class, () -> service.settleExpiredOrder(order.getUuid().toString()));
+
+        verify(orderRepository, never()).changeStatusIfOpen(any(), any(), any());
     }
 }

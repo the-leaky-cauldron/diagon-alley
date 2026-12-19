@@ -32,7 +32,7 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "200", description = "item added to cart"),
             @ApiResponse(responseCode = "400", description = "quantity is below 1 or the request body is invalid"),
             @ApiResponse(responseCode = "404", description = "product does not exist or was deleted"),
-            @ApiResponse(responseCode = "409", description = "the quantity in the cart would be more than the available stock, the cart is unchanged"),
+            @ApiResponse(responseCode = "409", description = "the quantity in the cart would be more than the available stock, the cart is unchanged; or the cart kept changing under this request"),
             @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
             @ApiResponse(responseCode = "403", description = "no token was sent"),
             @ApiResponse(responseCode = "500", description = "any server error")
@@ -115,14 +115,14 @@ public class DiagonAlleyCartController {
 
     }
 
-    @Operation(summary = "Checkouts the cart", description = "Creates a Stripe payment session, saves the order and deletes the cart. Returns the payment link")
+    @Operation(summary = "Checkouts the cart", description = "Checks that every product exists and is in stock, creates a Stripe payment session, then in one transaction takes the stock of every item, saves the order and deletes the cart. All items are taken or none. Returns the payment link")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "payment link created"),
             @ApiResponse(responseCode = "404", description = "caller has no cart"),
-            @ApiResponse(responseCode = "409", description = "cart is empty"),
+            @ApiResponse(responseCode = "409", description = "cart is empty; a product is deleted or short of stock (the message names it); or the cart changed during checkout. Nothing is taken and the cart is kept"),
             @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
             @ApiResponse(responseCode = "403", description = "no token was sent"),
-            @ApiResponse(responseCode = "500", description = "Stripe session could not be created, the cart is kept")
+            @ApiResponse(responseCode = "500", description = "Stripe session could not be created, or the order could not be saved (the session is closed); the cart is kept")
     })
     @PostMapping("/checkout")
     public ResponseEntity<DiagonAlleyPaymentResponseDTO> checkout() {

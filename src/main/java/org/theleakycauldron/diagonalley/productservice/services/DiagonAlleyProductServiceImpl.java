@@ -324,4 +324,13 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
                 .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP)
                 .doubleValue();
     }
+
+    @Override
+    public Optional<String> findProductName(String productUuid) {
+        try {
+            return diagonAlleyRDBProductRepository.findByUuid(UUID.fromString(productUuid)).map(ProductJpaEntity::getName);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            return Optional.empty();
+        }
+    }
 }

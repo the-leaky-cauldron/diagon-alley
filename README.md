@@ -131,6 +131,8 @@ Diagon Alley is a magical marketplace application inspired by the famous shoppin
    $env:JWT_SECRET="your_jwt_secret_of_at_least_32_bytes"
    ```
 
+   An unpaid order is settled by a timer when the buyer never came back from Stripe: every `orders.expiry.check-interval` (default `PT5M`) it looks at open orders older than `orders.expiry.after` (default `PT35M`, Stripe's 30-minute session plus a margin), completes the ones Stripe says were paid, and cancels the ones whose Stripe session has expired and puts their stock back; the rest are left for a later run. `orders.expiry.enabled=false` switches the timer off.
+
 7. Build the application:
 
    ```sh

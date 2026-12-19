@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -13,8 +15,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.net.URI;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
@@ -75,12 +80,73 @@ class PaymentApiTests extends AbstractApiTests {
     }
 
     @Test
-    void failureCallback_forAnUnpaidOrder_setsPaymentPending() throws Exception {
+    void failureCallback_forAnUnpaidOrder_cancelsIt() throws Exception {
         String orderUuid = placeOrder(uniqueEmail());
 
         mvc.perform(get("/payment/failure").param("orderId", orderUuid)).andExpect(status().isOk());
 
-        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.PAYMENT_PENDING);
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.CANCELLED);
+    }
+
+    @Test
+    void failureCallback_whenStripeWillNotCloseTheSession_returns409AndChangesNothing() throws Exception {
+        String email = uniqueEmail();
+        String orderUuid = placeOrder(email);
+        clearInvocations(kafkaTemplate);
+        when(paymentService.closePaymentSession(anyString())).thenReturn(PaymentStatus.PENDING);
+
+        mvc.perform(get("/payment/failure").param("orderId", orderUuid))
+                .andExpect(status().isConflict());
+
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.CREATED);
+        assertThat(statusEventsFor(email)).isEmpty();
+    }
+
+    @Test
+    void successCallback_forACancelledOrder_returns409WithoutAskingStripe() throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        mvc.perform(get("/payment/failure").param("orderId", orderUuid)).andExpect(status().isOk());
+        // Stripe would say paid, which must not matter: the order is cancelled and its stock is back
+        when(paymentService.getPaymentStatus(anyString())).thenReturn(PaymentStatus.SUCCESS);
+
+        mvc.perform(get("/payment/success").param("orderId", orderUuid))
+                .andExpect(status().isConflict());
+
+        verify(paymentService, never()).getPaymentStatus(anyString());
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.CANCELLED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"send throws", "future fails"})
+    void failureCallback_whenKafkaFails_keepsTheCancellationAndAnswers200(String how) throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        if (how.equals("send throws")) {
+            when(kafkaTemplate.send(anyString(), anyString())).thenThrow(new IllegalStateException("broker down"));
+        } else {
+            when(kafkaTemplate.send(anyString(), anyString()))
+                    .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
+        }
+
+        mvc.perform(get("/payment/failure").param("orderId", orderUuid)).andExpect(status().isOk());
+
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.CANCELLED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"send throws", "future fails"})
+    void successCallback_whenKafkaFails_keepsThePaymentAndAnswers200(String how) throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        when(paymentService.getPaymentStatus(anyString())).thenReturn(PaymentStatus.SUCCESS);
+        if (how.equals("send throws")) {
+            when(kafkaTemplate.send(anyString(), anyString())).thenThrow(new IllegalStateException("broker down"));
+        } else {
+            when(kafkaTemplate.send(anyString(), anyString()))
+                    .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
+        }
+
+        mvc.perform(get("/payment/success").param("orderId", orderUuid)).andExpect(status().isOk());
+
+        assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.PAYMENT_COMPLETED);
     }
 
     @Test

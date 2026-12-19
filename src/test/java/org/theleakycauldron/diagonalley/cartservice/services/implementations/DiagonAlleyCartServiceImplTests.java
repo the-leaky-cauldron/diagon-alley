@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -58,6 +59,10 @@ import org.theleakycauldron.diagonalley.productservice.services.DiagonAlleyProdu
 
 class DiagonAlleyCartServiceImplTests {
 
+    // Checkout takes stock by product uuid, so its tests use real uuids
+    private static final String PRODUCT_1 = "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    private static final String PRODUCT_2 = "22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
     private DiagonAlleyRDBCartRepository cartRepository;
 
     private DiagonAlleyOrderService orderService;
@@ -69,6 +74,8 @@ class DiagonAlleyCartServiceImplTests {
     private DiagonAlleyProductService productService;
 
     private DiagonAlleyStockService stockService;
+
+    private EntityManager entityManager;
 
     private PlatformTransactionManager transactionManager;
 
@@ -82,13 +89,15 @@ class DiagonAlleyCartServiceImplTests {
         cartItemRepository = Mockito.mock(DiagonAlleyRDBCartItemRepository.class);
         productService = Mockito.mock(DiagonAlleyProductService.class);
         stockService = Mockito.mock(DiagonAlleyStockService.class);
+        entityManager = Mockito.mock(EntityManager.class);
         // Plenty of stock, so these tests keep testing the cart and not the stock check
         when(stockService.getAvailableQuantity(any())).thenReturn(Long.MAX_VALUE);
+        when(stockService.takeStock(any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
         transactionManager = Mockito.mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(productService.getSellingPrice(any())).thenReturn(10.0);
         service = new DiagonAlleyCartServiceImpl(cartRepository, orderService, paymentService, cartItemRepository,
-                productService, stockService, new TransactionTemplate(transactionManager),
+                productService, stockService, new TransactionTemplate(transactionManager), entityManager,
                 com.fasterxml.uuid.Generators.timeBasedReorderedGenerator());
     }
 
@@ -101,6 +110,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(0.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
         when(productService.getSellingPrice("product-1")).thenReturn(12.5);
@@ -122,6 +132,12 @@ class DiagonAlleyCartServiceImplTests {
     void addItemToCart_createsCartWhenMissing() {
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.empty());
         when(cartRepository.save(any(Cart.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        // The cart that was just created is the one found under the lock
+        when(cartRepository.findLockedByUserId("user-1")).thenAnswer(invocation -> {
+            ArgumentCaptor<Cart> created = ArgumentCaptor.forClass(Cart.class);
+            verify(cartRepository).save(created.capture());
+            return Optional.of(created.getValue());
+        });
 
         DiagonAlleyAddItemToCartResponseDTO response =
                 service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 1));
@@ -144,6 +160,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(10.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
         service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 2));
@@ -158,6 +175,7 @@ class DiagonAlleyCartServiceImplTests {
     void addItemToCart_rejectsNonPositiveQuantity(int quantity) {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
         assertThrows(InvalidItemQuantityException.class,
@@ -176,6 +194,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(30.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
         DiagonAlleyRemoveItemFromCartResponseDTO response = service.removeItemFromCart("user-1", "product-1");
@@ -199,6 +218,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(25.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
         service.removeItemFromCart("user-1", "product-1");
@@ -210,6 +230,7 @@ class DiagonAlleyCartServiceImplTests {
     @Test
     void removeItemFromCart_throwsWhenCartMissing() {
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.empty());
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.empty());
 
         assertThrows(NoCartFoundException.class, () -> service.removeItemFromCart("user-1", "product-1"));
     }
@@ -224,6 +245,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(24.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
         DiagonAlleyUpdateCartResponseDTO response = service.updateItemQuantity("user-1", "product-1", 0);
@@ -245,6 +267,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(24.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
         DiagonAlleyUpdateCartResponseDTO response = service.updateItemQuantity("user-1", "product-1", 3);
@@ -277,6 +300,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(24.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(stockService.getAvailableQuantity("product-1")).thenReturn(2L);
 
         assertThrows(InsufficientStockException.class, () -> service.updateItemQuantity("user-1", "product-1", 3));
@@ -295,6 +319,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(24.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
         when(stockService.getAvailableQuantity("product-1")).thenReturn(0L);
 
@@ -314,6 +339,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(24.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
 
         assertThrows(InvalidItemQuantityException.class, () -> service.updateItemQuantity("user-1", "product-1", -1));
         assertEquals(2, cartItem.getQuantity());
@@ -323,6 +349,7 @@ class DiagonAlleyCartServiceImplTests {
     @Test
     void updateItemQuantity_throwsWhenCartMissing() {
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.empty());
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.empty());
 
         assertThrows(NoCartFoundException.class, () -> service.updateItemQuantity("user-1", "product-1", 1));
     }
@@ -336,6 +363,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(0.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
 
         assertThrows(NoItemFoundInCartException.class, () -> service.updateItemQuantity("user-1", "product-1", 1));
     }
@@ -361,6 +389,7 @@ class DiagonAlleyCartServiceImplTests {
                 .items(new ArrayList<>())
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
 
         DiagonAlleyDeleteCartResponseDTO response = service.clearCart("user-1");
 
@@ -372,6 +401,7 @@ class DiagonAlleyCartServiceImplTests {
     @Test
     void clearCart_throwsWhenCartMissing() {
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.empty());
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.empty());
 
         assertThrows(CartAlreadyEmptyException.class, () -> service.clearCart("user-1"));
     }
@@ -382,12 +412,13 @@ class DiagonAlleyCartServiceImplTests {
                 .uuid(UUID.fromString("77777777-8888-9999-aaaa-bbbbbbbbbbbb"))
                 .userId("user-1")
                 .items(new ArrayList<>(List.of(
-                        CartItem.builder().productId("product-1").quantity(2).unitPrice(15.0).build(),
-                        CartItem.builder().productId("product-2").quantity(1).unitPrice(20.0).build()
+                        CartItem.builder().productId(PRODUCT_1).quantity(2).unitPrice(15.0).build(),
+                        CartItem.builder().productId(PRODUCT_2).quantity(1).unitPrice(20.0).build()
                 )))
                 .totalPrice(50.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
 
         ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
@@ -403,7 +434,7 @@ class DiagonAlleyCartServiceImplTests {
         assertEquals(OrderStatus.CREATED, order.getOrderStatus());
         assertEquals(50.0, order.getBillAmount());
         assertEquals(2, order.getOrderItems().size());
-        assertEquals("product-1", order.getOrderItems().get(0).getProductId());
+        assertEquals(PRODUCT_1, order.getOrderItems().get(0).getProductId());
         assertNotNull(order.getTrackingNumber());
         assertFalse(order.isDeleted());
         assertEquals("cs_test_1", order.getStripeSessionId());
@@ -413,6 +444,7 @@ class DiagonAlleyCartServiceImplTests {
     void checkout_callsStripeBeforeAnyTransactionIsOpened() {
         Cart cart = cartWithOneItem();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
 
         service.checkout("user-1");
@@ -429,6 +461,7 @@ class DiagonAlleyCartServiceImplTests {
     void checkout_whenSavingTheOrderFails_rollsBackAndDoesNotDeleteTheCart() {
         Cart cart = cartWithOneItem();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
         when(orderService.createOrder(any(Order.class))).thenThrow(new IllegalStateException("database went away"));
 
@@ -443,6 +476,7 @@ class DiagonAlleyCartServiceImplTests {
     void checkout_whenDeletingTheCartFails_rollsBackTheOrderToo() {
         Cart cart = cartWithOneItem();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
         doThrow(new IllegalStateException("database went away")).when(cartRepository).delete(cart);
 
@@ -457,6 +491,7 @@ class DiagonAlleyCartServiceImplTests {
     void addItemToCart_usesTheSellingPriceOfTheProduct() {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
         when(productService.getSellingPrice("product-1")).thenReturn(180.0);
 
@@ -472,6 +507,7 @@ class DiagonAlleyCartServiceImplTests {
     void addItemToCart_whenProductIsUnknown_addsNothing() {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(productService.getSellingPrice("product-1")).thenThrow(new ProductNotFoundException("Product not found"));
 
         assertThrows(ProductNotFoundException.class,
@@ -492,6 +528,7 @@ class DiagonAlleyCartServiceImplTests {
     void checkout_keepsCartWhenPaymentFails() {
         Cart cart = cartWithOneItem();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(paymentService.createPaymentSession(any(Order.class))).thenThrow(new StripeSessionNotCreatedException("stripe down"));
 
         assertThrows(StripeSessionNotCreatedException.class, () -> service.checkout("user-1"));
@@ -504,6 +541,7 @@ class DiagonAlleyCartServiceImplTests {
     void checkout_linksEveryOrderItemToItsOrder() {
         Cart cart = cartWithOneItem();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(paymentService.createPaymentSession(any(Order.class))).thenReturn(session());
         ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
 
@@ -519,6 +557,7 @@ class DiagonAlleyCartServiceImplTests {
     void checkout_rejectsEmptyCart() {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
 
         assertThrows(EmptyCartCheckoutException.class, () -> service.checkout("user-1"));
 
@@ -532,6 +571,7 @@ class DiagonAlleyCartServiceImplTests {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1")
                 .items(new ArrayList<>(List.of(existing))).totalPrice(10.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
         when(productService.getSellingPrice("product-1")).thenReturn(12.0);
 
@@ -547,6 +587,7 @@ class DiagonAlleyCartServiceImplTests {
     void addItemToCart_roundsTheTotalToTwoDecimals() {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
         when(productService.getSellingPrice("product-1")).thenReturn(0.1);
 
@@ -559,6 +600,7 @@ class DiagonAlleyCartServiceImplTests {
     void addItemToCart_repairsATotalThatNoLongerMatchesTheLines() {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(999.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
         service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 1));
@@ -573,6 +615,7 @@ class DiagonAlleyCartServiceImplTests {
         when(cartRepository.save(any(Cart.class)))
                 .thenThrow(new DataIntegrityViolationException("unique index idx_user_id"))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(winner));
 
         service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 1));
 
@@ -602,6 +645,7 @@ class DiagonAlleyCartServiceImplTests {
                 .totalPrice(0.0)
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
 
         service.removeItemFromCart("user-1", "product-1");
 
@@ -615,6 +659,7 @@ class DiagonAlleyCartServiceImplTests {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1")
                 .items(new ArrayList<>(List.of(first, second))).totalPrice(0.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findLockedByUserId("user-1")).thenReturn(Optional.of(cart));
 
         service.updateItemQuantity("user-1", "product-1", 4);
 
@@ -632,7 +677,7 @@ class DiagonAlleyCartServiceImplTests {
         return Cart.builder()
                 .uuid(UUID.randomUUID())
                 .userId("user-1")
-                .items(new ArrayList<>(List.of(CartItem.builder().productId("product-1").quantity(2).unitPrice(15.0).build())))
+                .items(new ArrayList<>(List.of(CartItem.builder().productId(PRODUCT_1).quantity(2).unitPrice(15.0).build())))
                 .totalPrice(30.0)
                 .build();
     }
