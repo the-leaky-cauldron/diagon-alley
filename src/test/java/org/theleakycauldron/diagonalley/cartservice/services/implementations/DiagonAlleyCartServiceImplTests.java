@@ -81,7 +81,8 @@ class DiagonAlleyCartServiceImplTests {
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(productService.getSellingPrice(any())).thenReturn(10.0);
         service = new DiagonAlleyCartServiceImpl(cartRepository, orderService, paymentService, cartItemRepository,
-                productService, new TransactionTemplate(transactionManager));
+                productService, new TransactionTemplate(transactionManager),
+                com.fasterxml.uuid.Generators.timeBasedReorderedGenerator());
     }
 
     @Test

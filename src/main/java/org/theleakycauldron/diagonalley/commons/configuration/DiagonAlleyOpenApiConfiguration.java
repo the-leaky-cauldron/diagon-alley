@@ -15,9 +15,9 @@ public class DiagonAlleyOpenApiConfiguration {
 
         return new OpenAPI()
                 .info(new Info()
-                        .title("Sorting Hat API")
+                        .title("Diagon Alley API")
                         .version("v1")
-                        .description("API for authentication and authorization of Diagon Alley")
+                        .description("API for the Diagon Alley marketplace: products and categories, shopping carts, checkout and payment callbacks")
                         .contact(new Contact()
                                 .name("Vijaysurya Mandala")
                                 .email("mandala.vijay.surya@gmail.com")

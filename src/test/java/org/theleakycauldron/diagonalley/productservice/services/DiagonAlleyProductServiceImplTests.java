@@ -44,6 +44,7 @@ import org.theleakycauldron.diagonalley.productservice.exceptions.CategoryAlread
 import org.theleakycauldron.diagonalley.productservice.exceptions.CategoryNotFoundException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.ProductAlreadyDeletedException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.ProductAlreadyExistsException;
+import org.theleakycauldron.diagonalley.productservice.exceptions.ProductIdentifierMissingException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.ProductNotFoundException;
 import org.theleakycauldron.diagonalley.productservice.repositories.DiagonAlleyElasticProductRepository;
 import org.theleakycauldron.diagonalley.productservice.repositories.DiagonAlleyRDBCategoryRepository;
@@ -294,7 +295,7 @@ class DiagonAlleyProductServiceImplTests {
 
     @Test
     void updateProduct_throwsWhenNeitherUuidNorNameGiven() {
-        assertThrows(RuntimeException.class,
+        assertThrows(ProductIdentifierMissingException.class,
                 () -> service.updateProduct(DiagonAlleyUpdateProductRequestDTO.builder().description("New text").build()));
 
         verify(productRepository, never()).save(any());

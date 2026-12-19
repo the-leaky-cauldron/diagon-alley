@@ -148,6 +148,12 @@ class ProductApiTests extends AbstractApiTests {
     }
 
     @Test
+    void updateProduct_withoutUuidOrName_returns400() throws Exception {
+        updateAt("/product-service/product", Map.of("description", "x"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void searchProduct_whenSearchFails_returns500WithoutLeakingMessage() throws Exception {
         when(elasticProductRepository.findProductByTagsEquals(anyList()))
                 .thenThrow(new IllegalStateException("secret-internal-detail"));

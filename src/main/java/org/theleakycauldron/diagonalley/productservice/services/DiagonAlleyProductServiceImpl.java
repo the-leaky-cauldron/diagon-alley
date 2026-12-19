@@ -168,7 +168,7 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
             productOptional = diagonAlleyRDBProductRepository.findByName(requestDTO.getName());
         }
         else{
-            throw new RuntimeException("Specify either UUID or product name");
+            throw new ProductIdentifierMissingException("Specify either UUID or product name");
         }
 
         if(productOptional.isEmpty()){

@@ -10,6 +10,7 @@ import org.theleakycauldron.diagonalley.productservice.exceptions.CategoryAlread
 import org.theleakycauldron.diagonalley.productservice.exceptions.CategoryNotFoundException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.ProductAlreadyDeletedException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.ProductAlreadyExistsException;
+import org.theleakycauldron.diagonalley.productservice.exceptions.ProductIdentifierMissingException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.ProductNotFoundException;
 
 /**
@@ -44,5 +45,10 @@ public class DiagonAlleyControllerAdvice {
     @ExceptionHandler(ProductNotFoundException.class)
     public ResponseEntity<ErrorResponse>  productNotFoundExists(ProductNotFoundException ex) {
         return ResponseEntity.status(404).body(ErrorResponse.create(ex, HttpStatusCode.valueOf(404), ex.getMessage()));
+    }
+
+    @ExceptionHandler(ProductIdentifierMissingException.class)
+    public ResponseEntity<ErrorResponse> productIdentifierMissing(ProductIdentifierMissingException ex){
+        return ResponseEntity.status(400).body(ErrorResponse.create(ex, HttpStatusCode.valueOf(400), ex.getMessage()));
     }
 }

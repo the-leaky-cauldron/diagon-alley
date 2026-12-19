@@ -15,8 +15,8 @@ Diagon Alley is a magical marketplace application inspired by the famous shoppin
 
 ### Prerequisites
 
-- Java JDK 17 or higher
-- Maven 3.6+ or Gradle 7.0+
+- Java JDK 21
+- Maven 3.6+
 - PostgreSQL database, Elastic Search, Kafka
 
 ### Steps
@@ -95,6 +95,8 @@ Diagon Alley is a magical marketplace application inspired by the famous shoppin
    - `ES_PASS`: Elasticsearch password
    - `DB_USER`: PostgreSQL database username
    - `DB_PASS`: PostgreSQL database password
+   - `STRIPE_API_KEY`: Stripe secret key used to create checkout sessions
+   - `JWT_SECRET`: secret used to verify login tokens. It needs at least 32 bytes and must be the same secret the login service signs its tokens with. Tokens need an `email` claim and an expiry.
 
    **For Linux/macOS:**
 
@@ -103,6 +105,8 @@ Diagon Alley is a magical marketplace application inspired by the famous shoppin
    export ES_PASS=your_elasticsearch_password
    export DB_USER=your_database_username
    export DB_PASS=your_database_password
+   export STRIPE_API_KEY=your_stripe_secret_key
+   export JWT_SECRET=your_jwt_secret_of_at_least_32_bytes
    ```
 
    **For Windows Command Prompt:**
@@ -112,6 +116,8 @@ Diagon Alley is a magical marketplace application inspired by the famous shoppin
    set ES_PASS=your_elasticsearch_password
    set DB_USER=your_database_username
    set DB_PASS=your_database_password
+   set STRIPE_API_KEY=your_stripe_secret_key
+   set JWT_SECRET=your_jwt_secret_of_at_least_32_bytes
    ```
 
    **For Windows PowerShell:**
@@ -121,27 +127,29 @@ Diagon Alley is a magical marketplace application inspired by the famous shoppin
    $env:ES_PASS="your_elasticsearch_password"
    $env:DB_USER="your_database_username"
    $env:DB_PASS="your_database_password"
+   $env:STRIPE_API_KEY="your_stripe_secret_key"
+   $env:JWT_SECRET="your_jwt_secret_of_at_least_32_bytes"
    ```
 
 7. Build the application:
 
    ```sh
-   # If using Maven
    mvn clean install
-   
-   # If using Gradle
-   ./gradlew build
    ```
 
 8. Run the application:
 
    ```sh
-   # If using Maven
    mvn spring-boot:run
-   
-   # If using Gradle
-   ./gradlew bootRun
    ```
+
+## Running the tests
+
+```sh
+mvn test
+```
+
+No external services are needed: the tests use an in-memory H2 database and mock Kafka, Elasticsearch and Stripe.
 
 ## Technologies Used
 
@@ -149,7 +157,7 @@ Diagon Alley is a magical marketplace application inspired by the famous shoppin
 - **Database**: PostgreSQL, ElasticSearch
 - **Authentication**: Spring Security
 - **Testing**: JUnit, Mockito, Spring Test
-- **Build Tool**: Maven/Gradle
+- **Build Tool**: Maven
 - **Deployment**: Docker
 - **Other Tools**: Kafka
 
@@ -166,6 +174,6 @@ API endpoints are documented using Swagger/OpenAPI. After starting the server, v
 
 ## Contact
 
-- Project Maintainer: [Vijaysurya Mandala](mailto:mandala.vijay.surya@gamil.com)
+- Project Maintainer: [Vijaysurya Mandala](mailto:mandala.vijay.surya@gmail.com)
 - Project Repository: [GitHub](https://github.com/the-leaky-cauldron/diagon-alley)
 - Issue Tracker: [GitHub Issues](https://github.com/the-leaky-cauldron/diagon-alley/issues)

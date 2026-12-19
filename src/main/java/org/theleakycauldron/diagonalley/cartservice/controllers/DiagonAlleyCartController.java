@@ -27,9 +27,13 @@ public class DiagonAlleyCartController {
         this.cartService = cartService;
     }
 
-    @Operation(summary = "Adds item to cart", description = "Returns details of item added")
+    @Operation(summary = "Adds item to cart", description = "Adds the product to the cart of the caller, creating the cart if needed. Returns details of item added")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "item added to cart"),
+            @ApiResponse(responseCode = "400", description = "quantity is below 1 or the request body is invalid"),
+            @ApiResponse(responseCode = "404", description = "product does not exist or was deleted"),
+            @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
+            @ApiResponse(responseCode = "403", description = "no token was sent"),
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @PostMapping("/item")
@@ -41,9 +45,12 @@ public class DiagonAlleyCartController {
 
     }
 
-    @Operation(summary = "Removes item to cart", description = "Returns details of item removed")
+    @Operation(summary = "Removes item from cart", description = "Returns details of item removed")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "item removed from cart"),
+            @ApiResponse(responseCode = "404", description = "caller has no cart"),
+            @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
+            @ApiResponse(responseCode = "403", description = "no token was sent"),
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @DeleteMapping("/item")
@@ -55,9 +62,13 @@ public class DiagonAlleyCartController {
 
     }
 
-    @Operation(summary = "Updates an item in cart", description = "Returns details of item added")
+    @Operation(summary = "Updates an item in cart", description = "Sets the quantity of an item in the cart; a quantity of 0 removes the item. Returns the updated cart")
     @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "item updated into cart"),
+            @ApiResponse(responseCode = "200", description = "item quantity updated"),
+            @ApiResponse(responseCode = "400", description = "quantity is negative"),
+            @ApiResponse(responseCode = "404", description = "caller has no cart, or the item is not in it"),
+            @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
+            @ApiResponse(responseCode = "403", description = "no token was sent"),
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @PutMapping("/item")
@@ -69,9 +80,11 @@ public class DiagonAlleyCartController {
 
     }
 
-    @Operation(summary = "Gets the cart", description = "Returns cart details")
+    @Operation(summary = "Gets the cart", description = "Returns cart details. A caller without a cart gets a new, empty one")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "cart of user"),
+            @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
+            @ApiResponse(responseCode = "403", description = "no token was sent"),
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @GetMapping
@@ -82,9 +95,13 @@ public class DiagonAlleyCartController {
         return ResponseEntity.ok(getCartResponseDTO);
 
     }
-    @Operation(summary = "Clears the cart", description = "Returns details of cart")
+
+    @Operation(summary = "Clears the cart", description = "Deletes the cart of the caller. Returns details of cart")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "cart cleared"),
+            @ApiResponse(responseCode = "405", description = "cart is already empty (caller has no cart)"),
+            @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
+            @ApiResponse(responseCode = "403", description = "no token was sent"),
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @DeleteMapping("/clear")
@@ -95,10 +112,15 @@ public class DiagonAlleyCartController {
         return ResponseEntity.ok(deleteCartResponseDTO);
 
     }
-    @Operation(summary = "Checkouts the cart", description = "")
+
+    @Operation(summary = "Checkouts the cart", description = "Creates a Stripe payment session, saves the order and deletes the cart. Returns the payment link")
     @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "item added to cart"),
-            @ApiResponse(responseCode = "500", description = "any server error")
+            @ApiResponse(responseCode = "200", description = "payment link created"),
+            @ApiResponse(responseCode = "404", description = "caller has no cart"),
+            @ApiResponse(responseCode = "409", description = "cart is empty"),
+            @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
+            @ApiResponse(responseCode = "403", description = "no token was sent"),
+            @ApiResponse(responseCode = "500", description = "Stripe session could not be created, the cart is kept")
     })
     @PostMapping("/checkout")
     public ResponseEntity<DiagonAlleyPaymentResponseDTO> checkout() {

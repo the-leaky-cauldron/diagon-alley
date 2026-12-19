@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import com.fasterxml.uuid.impl.TimeBasedReorderedGenerator;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -47,6 +48,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
     private final DiagonAlleyRDBCartItemRepository cartItemRepository;
     private final DiagonAlleyProductService productService;
     private final TransactionTemplate transactionTemplate;
+    private final TimeBasedReorderedGenerator timeBasedReorderedGenerator;
 
     public DiagonAlleyCartServiceImpl(
         DiagonAlleyRDBCartRepository cartRepository,
@@ -54,7 +56,8 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         DiagonAlleyPaymentService paymentService,
         DiagonAlleyRDBCartItemRepository cartItemRepository,
         DiagonAlleyProductService productService,
-        TransactionTemplate transactionTemplate
+        TransactionTemplate transactionTemplate,
+        TimeBasedReorderedGenerator timeBasedReorderedGenerator
     ) {
         this.cartRepository = cartRepository;
         this.orderService = orderService;
@@ -62,6 +65,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         this.cartItemRepository = cartItemRepository;
         this.productService = productService;
         this.transactionTemplate = transactionTemplate;
+        this.timeBasedReorderedGenerator = timeBasedReorderedGenerator;
     }
 
 
@@ -194,6 +198,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
          */
 
         LocalDateTime now = LocalDateTime.now();
+        // Random on purpose: the order id is a key in the public payment URLs, and time-based ids are easier to guess
         UUID uuid = UUID.randomUUID();
 
         Optional<Cart> cartOptional = cartRepository.findCartByUserId(userId);
@@ -252,7 +257,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         LocalDateTime now = LocalDateTime.now();
         Cart cart = Cart.builder()
                     .userId(userId)
-                    .uuid(UUID.randomUUID())
+                    .uuid(timeBasedReorderedGenerator.generate())
                     .items(new ArrayList<>())
                     .isDeleted(false)
                     .createdAt(now)
