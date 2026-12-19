@@ -205,20 +205,17 @@ class CartApiTests extends AbstractApiTests {
 
     // ---- B1: missing cart and item ----
 
-    @Disabled("B1: the NoCartFound handler has the wrong parameter type, so it fails and the error escapes")
     @Test
     void updateItem_whenUserHasNoCart_returns404() throws Exception {
         updateQuantity(token, user, UUID.randomUUID().toString(), 1).andExpect(status().isNotFound());
     }
 
-    @Disabled("B1: the NoCartFound handler has the wrong parameter type, so it fails and the error escapes")
     @Test
     void removeItem_whenUserHasNoCart_returns404() throws Exception {
         deleteWithBody("/cart-service/item", token, Map.of("productId", UUID.randomUUID().toString()))
                 .andExpect(status().isNotFound());
     }
 
-    @Disabled("B1: the NoItemFoundInCart handler has the wrong parameter type, so it fails and the error escapes")
     @Test
     void updateItem_whenItemIsNotInTheCart_returns404() throws Exception {
         getCart(token, user).andExpect(status().isOk());

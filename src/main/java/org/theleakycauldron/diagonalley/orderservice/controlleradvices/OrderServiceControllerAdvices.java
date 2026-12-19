@@ -1,12 +1,16 @@
 package org.theleakycauldron.diagonalley.orderservice.controlleradvices;
 
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.ErrorResponse;
+import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.theleakycauldron.diagonalley.orderservice.exceptions.CannotModifyDeletedOrderException;
 import org.theleakycauldron.diagonalley.orderservice.exceptions.OrderNotFoundException;
 
+@ControllerAdvice
+@Order(20)
 public class OrderServiceControllerAdvices {
 
     @ExceptionHandler(OrderNotFoundException.class)

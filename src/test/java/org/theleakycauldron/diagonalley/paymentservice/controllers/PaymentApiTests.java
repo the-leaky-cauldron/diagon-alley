@@ -59,14 +59,12 @@ class PaymentApiTests extends AbstractApiTests {
         assertThat(statusOf(orderUuid)).isEqualTo(OrderStatus.PAYMENT_COMPLETED);
     }
 
-    @Disabled("B2: OrderNotFoundException answers 500, because its advice is not a @ControllerAdvice")
     @Test
     void failureCallback_forUnknownOrder_returns404() throws Exception {
         mvc.perform(get("/payment/failure").param("orderId", UUID.randomUUID().toString()))
                 .andExpect(status().isNotFound());
     }
 
-    @Disabled("B2: OrderNotFoundException answers 500, because its advice is not a @ControllerAdvice")
     @Test
     void successCallback_forUnknownOrder_returns404() throws Exception {
         mvc.perform(get("/payment/success").param("orderId", UUID.randomUUID().toString()).param("amount", "1"))

@@ -95,7 +95,6 @@ class ProductApiTests extends AbstractApiTests {
 
     // ---- B3: duplicates ----
 
-    @Disabled("B3: duplicate category answers 200 instead of 409")
     @Test
     void createCategory_whenDuplicate_returns409() throws Exception {
         String category = createCategory(user, unique("category"));
@@ -107,7 +106,6 @@ class ProductApiTests extends AbstractApiTests {
                 .andExpect(status().isConflict());
     }
 
-    @Disabled("B3: duplicate product answers 200 instead of 409")
     @Test
     void createProduct_whenDuplicate_returns409() throws Exception {
         String category = createCategory(user, unique("category"));
@@ -127,7 +125,6 @@ class ProductApiTests extends AbstractApiTests {
 
     // ---- B4: not-found and unexpected errors ----
 
-    @Disabled("B4: outbox advice's RuntimeException handler answers first, so 404 becomes 500")
     @Test
     void createProduct_withUnknownCategory_returns404() throws Exception {
         mvc.perform(post("/product-service/product")
@@ -144,14 +141,12 @@ class ProductApiTests extends AbstractApiTests {
                 .andExpect(status().isNotFound());
     }
 
-    @Disabled("B4: outbox advice's RuntimeException handler answers first, so 404 becomes 500")
     @Test
     void updateProduct_whenUnknown_returns404() throws Exception {
         updateAt("/product-service/category", Map.of("uuid", UUID.randomUUID().toString(), "description", "x"))
                 .andExpect(status().isNotFound());
     }
 
-    @Disabled("B4: unexpected error answers 500 but with the exception message in the body")
     @Test
     void searchProduct_whenSearchFails_returns500WithoutLeakingMessage() throws Exception {
         when(elasticProductRepository.findProductByTagsEquals(anyList()))
@@ -165,7 +160,6 @@ class ProductApiTests extends AbstractApiTests {
         assertThat(result.andReturn().getResponse().getContentAsString()).doesNotContain("secret-internal-detail");
     }
 
-    @Disabled("B4: HttpMessageNotReadableException is a RuntimeException, so the catch-all answers 500 instead of 400")
     @Test
     void createProduct_withMalformedJson_returns400() throws Exception {
         mvc.perform(post("/product-service/product")
