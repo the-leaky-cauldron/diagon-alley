@@ -16,7 +16,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -138,7 +137,6 @@ class DiagonAlleyOrderServiceImplTests {
         assertNotNull(order.getUpdatedAt());
     }
 
-    @Disabled("C5: deleteOrder must save the order, or the deletion is lost")
     @Test
     void deleteOrder_savesTheDeletedOrder() {
         Order order = Order.builder()

@@ -38,7 +38,7 @@ public class ProductJpaEntity extends BaseModel{
     @ManyToOne
     @JoinColumn(name = "category_id")
     private ProductCategory productCategory;
-    @ManyToOne(cascade = {CascadeType.PERSIST, CascadeType.REMOVE})
+    @ManyToOne(cascade = {CascadeType.PERSIST})
     @JoinColumn(name = "manufacturer_id")
     private Manufacturer manufacturer;
     @ElementCollection

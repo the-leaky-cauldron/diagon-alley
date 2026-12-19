@@ -18,7 +18,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -61,6 +60,8 @@ class DiagonAlleyProductServiceImplTests {
     private DiagonAlleyRDBOutboxRepository outboxRepository;
     private DiagonAlleyOutboxEventPublisher outboxEventPublisher;
     private DiagonAlleyElasticProductRepository elasticRepository;
+    private DiagonAlleyRDBManufacturerRepository manufacturerRepository;
+    private DiagonAlleyRDBPriceRepository priceRepository;
     private DiagonAlleyProductServiceImpl service;
 
     @BeforeEach
@@ -70,14 +71,16 @@ class DiagonAlleyProductServiceImplTests {
         outboxRepository = mock(DiagonAlleyRDBOutboxRepository.class);
         outboxEventPublisher = mock(DiagonAlleyOutboxEventPublisher.class);
         elasticRepository = mock(DiagonAlleyElasticProductRepository.class);
+        manufacturerRepository = mock(DiagonAlleyRDBManufacturerRepository.class);
+        priceRepository = mock(DiagonAlleyRDBPriceRepository.class);
         service = new DiagonAlleyProductServiceImpl(
                 productRepository,
                 categoryRepository,
                 Generators.timeBasedReorderedGenerator(),
                 outboxRepository,
                 outboxEventPublisher,
-                mock(DiagonAlleyRDBManufacturerRepository.class),
-                mock(DiagonAlleyRDBPriceRepository.class),
+                manufacturerRepository,
+                priceRepository,
                 elasticRepository);
     }
 
@@ -137,7 +140,6 @@ class DiagonAlleyProductServiceImplTests {
         verify(outboxRepository, never()).save(any());
     }
 
-    @Disabled("C12: a product created without tags crashes with a NullPointerException")
     @Test
     void addProduct_acceptsRequestWithoutTags() {
         when(productRepository.findByName("Elder Wand")).thenReturn(Optional.empty());
@@ -149,6 +151,22 @@ class DiagonAlleyProductServiceImplTests {
 
         assertNotNull(response.getUuid());
         verify(productRepository).save(any(ProductJpaEntity.class));
+    }
+
+    @Test
+    void addProduct_reusesAnExistingManufacturerWithTheSameName() {
+        Manufacturer existing = Manufacturer.builder().name("Ollivanders").build();
+        when(productRepository.findByName("Elder Wand")).thenReturn(Optional.empty());
+        when(categoryRepository.findByName("Wands")).thenReturn(Optional.of(ProductCategory.builder().name("Wands").build()));
+        when(manufacturerRepository.findFirstByNameOrderByIdAsc("Ollivanders")).thenReturn(Optional.of(existing));
+        when(productRepository.save(any(ProductJpaEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(outboxRepository.save(any(Outbox.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.addProduct(productRequest(new ArrayList<>()));
+
+        ArgumentCaptor<ProductJpaEntity> saved = ArgumentCaptor.forClass(ProductJpaEntity.class);
+        verify(productRepository).save(saved.capture());
+        assertSame(existing, saved.getValue().getManufacturer());
     }
 
     // ---- addCategory ----
@@ -186,7 +204,7 @@ class DiagonAlleyProductServiceImplTests {
         when(productRepository.save(product)).thenReturn(product);
 
         DiagonAlleyUpdateProductResponseDTO response = service.updateProduct(
-                DiagonAlleyUpdateProductRequestDTO.builder().uuid(product.getUuid().toString()).description("New text").build());
+                DiagonAlleyUpdateProductRequestDTO.builder().uuid(product.getUuid()).description("New text").build());
 
         assertEquals("New text", product.getDescription());
         assertEquals(product.getUuid().toString(), response.getUuid());
@@ -214,7 +232,7 @@ class DiagonAlleyProductServiceImplTests {
         when(productRepository.save(product)).thenReturn(product);
 
         service.updateProduct(DiagonAlleyUpdateProductRequestDTO.builder()
-                .uuid(product.getUuid().toString())
+                .uuid(product.getUuid())
                 .description("New text")
                 .build());
 
@@ -225,6 +243,53 @@ class DiagonAlleyProductServiceImplTests {
         assertEquals(List.of("wand"), product.getTags());
         assertSame(originalPrice, product.getPrice());
         assertSame(originalManufacturer, product.getManufacturer());
+    }
+
+    @Test
+    void updateProduct_replacesThePriceAndDeletesTheOldOne() {
+        ProductJpaEntity product = existingProduct();
+        Price oldPrice = product.getPrice();
+        when(productRepository.findByUuid(product.getUuid())).thenReturn(Optional.of(product));
+        when(productRepository.save(product)).thenReturn(product);
+
+        service.updateProduct(DiagonAlleyUpdateProductRequestDTO.builder()
+                .uuid(product.getUuid()).price(150.0).discount(5.0).build());
+
+        assertEquals(150.0, product.getPrice().getAmount());
+        assertEquals(5.0, product.getPrice().getDiscount());
+        verify(priceRepository).delete(oldPrice);
+    }
+
+    @Test
+    void updateProduct_manufacturer_isLookedUpByNameAndNeverDeleted() {
+        ProductJpaEntity product = existingProduct();
+        Manufacturer shared = Manufacturer.builder().name("Gringotts").build();
+        when(productRepository.findByUuid(product.getUuid())).thenReturn(Optional.of(product));
+        when(productRepository.save(product)).thenReturn(product);
+        when(manufacturerRepository.findFirstByNameOrderByIdAsc("Gringotts")).thenReturn(Optional.of(shared));
+
+        service.updateProduct(DiagonAlleyUpdateProductRequestDTO.builder()
+                .uuid(product.getUuid()).manufacturer("Gringotts").build());
+
+        assertSame(shared, product.getManufacturer());
+        verify(manufacturerRepository, never()).delete(any());
+        verify(manufacturerRepository, never()).deleteByName(any());
+    }
+
+    @Test
+    void updateProduct_manufacturer_isCreatedWhenNoneHasThatName() {
+        ProductJpaEntity product = existingProduct();
+        Manufacturer old = product.getManufacturer();
+        when(productRepository.findByUuid(product.getUuid())).thenReturn(Optional.of(product));
+        when(productRepository.save(product)).thenReturn(product);
+        when(manufacturerRepository.findFirstByNameOrderByIdAsc("Gringotts")).thenReturn(Optional.empty());
+
+        service.updateProduct(DiagonAlleyUpdateProductRequestDTO.builder()
+                .uuid(product.getUuid()).manufacturer("Gringotts").build());
+
+        assertEquals("Gringotts", product.getManufacturer().getName());
+        assertFalse(product.getManufacturer() == old);
+        verify(manufacturerRepository, never()).delete(any());
     }
 
     @Test
@@ -241,7 +306,7 @@ class DiagonAlleyProductServiceImplTests {
         when(productRepository.findByUuid(uuid)).thenReturn(Optional.empty());
 
         assertThrows(ProductNotFoundException.class,
-                () -> service.updateProduct(DiagonAlleyUpdateProductRequestDTO.builder().uuid(uuid.toString()).build()));
+                () -> service.updateProduct(DiagonAlleyUpdateProductRequestDTO.builder().uuid(uuid).build()));
 
         verify(productRepository, never()).save(any());
     }

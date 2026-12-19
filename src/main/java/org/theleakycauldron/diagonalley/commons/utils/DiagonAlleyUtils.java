@@ -65,7 +65,7 @@ public class DiagonAlleyUtils {
 
     public static DiagonAlleyRemoveItemFromCartResponseDTO convertProductToCartResponseDTO(String cartId, String productId) {
         return DiagonAlleyRemoveItemFromCartResponseDTO.builder()
-                        .cartId(productId)
+                        .cartId(cartId)
                         .productId(productId)
                         .build();
     }

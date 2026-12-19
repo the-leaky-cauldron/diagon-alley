@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -148,7 +147,6 @@ class DiagonAlleyUtilsTests {
         assertEquals("product-2", response.getProductId());
     }
 
-    @Disabled("C11: the remove-item response must carry the cart id, not the product id")
     @Test
     void convertProductToCartResponseDTO_returnsCartIdAndProductId() {
         DiagonAlleyRemoveItemFromCartResponseDTO response = DiagonAlleyUtils.convertProductToCartResponseDTO("cart-1", "product-1");

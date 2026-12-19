@@ -14,7 +14,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.net.URI;
 import java.util.UUID;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
@@ -158,12 +157,38 @@ class PaymentApiTests extends AbstractApiTests {
                 .andExpect(status().isNotFound());
     }
 
-    @Disabled("C9: stripe.cancel.url points to /payment/cancel, which the app does not serve")
     @Test
     void stripeCancelUrl_isAPathTheAppServes() throws Exception {
         String path = URI.create(environment.getProperty("stripe.cancel.url")).getPath();
+        // A real order: an unknown order id would also answer 404, which says nothing about the path
+        String orderUuid = placeOrder(uniqueEmail());
 
-        mvc.perform(get(path).param("orderId", UUID.randomUUID().toString()))
-                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(404));
+        mvc.perform(get(path).param("orderId", orderUuid))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void successCallback_showsThePaiseInTheMessage() throws Exception {
+        String orderUuid = placeOrder(uniqueEmail());
+        Order order = orderRepository.findOrderByUuid(UUID.fromString(orderUuid)).orElseThrow();
+        order.setBillAmount(100.75);
+        orderRepository.save(order);
+        when(paymentService.getPaymentStatus(anyString())).thenReturn(PaymentStatus.SUCCESS);
+
+        mvc.perform(get("/payment/success").param("orderId", orderUuid))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("\u20b9100.75")));
+    }
+
+    @Test
+    void successCallback_withMalformedOrderId_returns400() throws Exception {
+        mvc.perform(get("/payment/success").param("orderId", "not-a-uuid"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void failureCallback_withMalformedOrderId_returns400() throws Exception {
+        mvc.perform(get("/payment/failure").param("orderId", "not-a-uuid"))
+                .andExpect(status().isBadRequest());
     }
 }

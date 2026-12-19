@@ -2,6 +2,7 @@ package org.theleakycauldron.diagonalley.productservice.services;
 
 import com.fasterxml.uuid.impl.TimeBasedReorderedGenerator;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.theleakycauldron.diagonalley.commons.utils.DiagonAlleyUtils;
 import org.theleakycauldron.diagonalley.outboxservice.entities.*;
 import org.theleakycauldron.diagonalley.outboxservice.repositories.*;
@@ -57,13 +58,13 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
 
 
     @Override
+    @Transactional
     public DiagonAlleyCreateProductResponseDTO addProduct(DiagonAlleyCreateProductRequestDTO requestDTO) throws CategoryNotFoundException, ProductAlreadyExistsException{
 
         String productName = requestDTO.getName();
         String category = requestDTO.getProductCategory();
         UUID productUuid = timeBasedReorderedGenerator.generate();
         UUID priceUuid = timeBasedReorderedGenerator.generate();
-        UUID manufacturerUuid = timeBasedReorderedGenerator.generate();
         LocalDateTime now = now();
 
         Optional<ProductJpaEntity> product = diagonAlleyRDBProductRepository.findByName(productName);
@@ -78,7 +79,7 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
             throw new CategoryNotFoundException("Could not add product, category does not exist");
         }
 
-        List<String> productTags = requestDTO.getTags();
+        List<String> productTags = requestDTO.getTags() == null ? new ArrayList<>() : new ArrayList<>(requestDTO.getTags());
 
         productTags.add(productUuid.toString());
 
@@ -99,15 +100,7 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
                                 .discount(requestDTO.getDiscount())
                                 .build()
                 )
-                .manufacturer(
-                        Manufacturer.builder()
-                                .uuid(manufacturerUuid)
-                                .createdAt(now)
-                                .updatedAt(now)
-                                .isDeleted(false)
-                                .name(requestDTO.getManufacturer())
-                                .build()
-                )
+                .manufacturer(findOrCreateManufacturer(requestDTO.getManufacturer(), now))
                 .productCategory(productCategory.get())
                 .tags(productTags)
                 .rating(requestDTO.rating)
@@ -164,12 +157,13 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
     }
 
     @Override
+    @Transactional
     public DiagonAlleyUpdateProductResponseDTO updateProduct(DiagonAlleyUpdateProductRequestDTO requestDTO) {
 
         Optional<ProductJpaEntity> productOptional;
 
         if(requestDTO.getUuid() != null){
-            productOptional = diagonAlleyRDBProductRepository.findByUuid(UUID.fromString(requestDTO.getUuid()));
+            productOptional = diagonAlleyRDBProductRepository.findByUuid(requestDTO.getUuid());
         }else if(requestDTO.getName() != null && !requestDTO.getName().isBlank()){
             productOptional = diagonAlleyRDBProductRepository.findByName(requestDTO.getName());
         }
@@ -205,24 +199,24 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
         }
 
         if(manufacturer != null){
-            diagonAlleyRDBManufacturerRepository.delete(productJpaEntity.getManufacturer());
-            Manufacturer manufacturer1 = Manufacturer.builder()
-                    .name(manufacturer)
-                    .createdAt(now)
-                    .updatedAt(now)
-                    .build();
-            productJpaEntity.setManufacturer(manufacturer1);
+            // Other products may share the old manufacturer, so it is never deleted
+            productJpaEntity.setManufacturer(findOrCreateManufacturer(manufacturer, now));
         }
 
         if(price != 0){
-            diagonAlleyRDBPriceRepository.delete(productJpaEntity.getPrice());
+            Price replacedPrice = productJpaEntity.getPrice();
             Price price1 = Price.builder()
+                    .uuid(timeBasedReorderedGenerator.generate())
                     .amount(price)
                     .discount(discount)
                     .createdAt(now)
                     .updatedAt(now)
+                    .isDeleted(false)
                     .build();
             productJpaEntity.setPrice(price1);
+            if(replacedPrice != null){
+                diagonAlleyRDBPriceRepository.delete(replacedPrice);
+            }
         }
 
         if(rating != 0){
@@ -245,6 +239,17 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
                 .createdAt(now)
                 .build();
 
+    }
+
+    private Manufacturer findOrCreateManufacturer(String name, LocalDateTime now) {
+        return diagonAlleyRDBManufacturerRepository.findFirstByNameOrderByIdAsc(name)
+                .orElseGet(() -> Manufacturer.builder()
+                        .uuid(timeBasedReorderedGenerator.generate())
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .isDeleted(false)
+                        .name(name)
+                        .build());
     }
 
     @Override

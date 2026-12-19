@@ -9,7 +9,8 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 
 import org.theleakycauldron.diagonalley.cartservice.exceptions.CartAlreadyEmptyException;
-import org.theleakycauldron.diagonalley.cartservice.exceptions.InvalidCartToAddCartItemsException;
+import org.theleakycauldron.diagonalley.cartservice.exceptions.EmptyCartCheckoutException;
+import org.theleakycauldron.diagonalley.cartservice.exceptions.InvalidItemQuantityException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoCartFoundException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoItemFoundInCartException;
 
@@ -24,11 +25,18 @@ public class CartServiceControllerAdvices {
 						.create(ex, HttpStatusCode.valueOf(405), ex.getMessage()));
 	}
 
-	@ExceptionHandler(InvalidCartToAddCartItemsException.class)
-	public ResponseEntity<ErrorResponse> invalidCartToAddCartItems(InvalidCartToAddCartItemsException ex) {
-		return ResponseEntity.status(405)
+	@ExceptionHandler(InvalidItemQuantityException.class)
+	public ResponseEntity<ErrorResponse> invalidItemQuantity(InvalidItemQuantityException ex) {
+		return ResponseEntity.status(400)
 				.body(ErrorResponse
-						.create(ex, HttpStatusCode.valueOf(405), ex.getMessage()));
+						.create(ex, HttpStatusCode.valueOf(400), ex.getMessage()));
+	}
+
+	@ExceptionHandler(EmptyCartCheckoutException.class)
+	public ResponseEntity<ErrorResponse> emptyCartCheckout(EmptyCartCheckoutException ex) {
+		return ResponseEntity.status(409)
+				.body(ErrorResponse
+						.create(ex, HttpStatusCode.valueOf(409), ex.getMessage()));
 	}
 
 	@ExceptionHandler(NoCartFoundException.class)

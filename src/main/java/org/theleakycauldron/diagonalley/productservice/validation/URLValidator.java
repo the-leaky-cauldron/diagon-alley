@@ -15,12 +15,14 @@ public class URLValidator implements ConstraintValidator<ValidURL, String> {
 
     @Override
     public boolean isValid(String url, ConstraintValidatorContext constraintValidatorContext) {
-        if(url == null) {
+        if(url == null || url.isEmpty()) {
             return true;
         }
         try {
-            new URI(url);
-            return true;
+            URI uri = new URI(url);
+            String scheme = uri.getScheme();
+            boolean isHttp = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+            return isHttp && uri.getHost() != null;
         } catch (Exception e) {
             return false;
         }

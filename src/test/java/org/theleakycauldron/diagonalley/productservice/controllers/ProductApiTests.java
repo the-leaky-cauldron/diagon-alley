@@ -1,5 +1,8 @@
 package org.theleakycauldron.diagonalley.productservice.controllers;
 
+import org.theleakycauldron.diagonalley.productservice.repositories.DiagonAlleyRDBManufacturerRepository;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.when;
@@ -12,7 +15,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
@@ -69,7 +71,6 @@ class ProductApiTests extends AbstractApiTests {
         assertThat(outboxRepository.findByUuid(UUID.fromString(uuid))).isPresent();
     }
 
-    @Disabled("N1: DELETE /product-service/product cannot read its own request body (500 for every body)")
     @Test
     void deleteProduct_marksProductDeleted() throws Exception {
         String uuid = createProduct(user, 100.0, 0.0);
@@ -134,7 +135,6 @@ class ProductApiTests extends AbstractApiTests {
                 .andExpect(status().isNotFound());
     }
 
-    @Disabled("N1/B4: delete cannot read its body yet; after that an unknown product must answer 404, not 500")
     @Test
     void deleteProduct_whenUnknown_returns404() throws Exception {
         deleteWithBody("/product-service/product", bearer(user), Map.of("uuid", UUID.randomUUID().toString()))
@@ -171,7 +171,6 @@ class ProductApiTests extends AbstractApiTests {
 
     // ---- B5 ----
 
-    @Disabled("N1/B5: delete cannot read its body yet; after that a second delete needs a 409 handler")
     @Test
     void deleteProduct_twice_returns409() throws Exception {
         String uuid = createProduct(user, 100.0, 0.0);
@@ -181,7 +180,6 @@ class ProductApiTests extends AbstractApiTests {
                 .andExpect(status().isConflict());
     }
 
-    @Disabled("N1/B5: delete cannot read its body yet; after that a malformed UUID must answer 400, not 500")
     @Test
     void deleteProduct_withMalformedUuid_returns400() throws Exception {
         deleteWithBody("/product-service/product", bearer(user), Map.of("uuid", "not-a-uuid"))
@@ -215,7 +213,6 @@ class ProductApiTests extends AbstractApiTests {
 
     // ---- C8 ----
 
-    @Disabled("C8: there is no PUT /product-service/product, only the misnamed PUT /category")
     @Test
     void putProduct_updatesProduct() throws Exception {
         String uuid = createProduct(user, 100.0, 0.0);
@@ -228,7 +225,6 @@ class ProductApiTests extends AbstractApiTests {
 
     // ---- C12 ----
 
-    @Disabled("C12: a negative price is accepted")
     @Test
     void createProduct_withNegativePrice_returns400() throws Exception {
         String category = createCategory(user, unique("category"));
@@ -237,6 +233,171 @@ class ProductApiTests extends AbstractApiTests {
                         .header("Authorization", bearer(user))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(productRequest(unique("product"), category, -5.0, 0.0))))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ---- B5, C7, C8, C12: new behaviour ----
+
+    @Autowired
+    private DiagonAlleyRDBManufacturerRepository manufacturerRepository;
+
+    private String createProductWithManufacturer(String manufacturer) throws Exception {
+        String category = createCategory(user, unique("category"));
+        Map<String, Object> request = new HashMap<>(productRequest(unique("product"), category, 100.0, 0.0));
+        request.put("manufacturer", manufacturer);
+        ResultActions result = mvc.perform(post("/product-service/product")
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(request)))
+                .andExpect(status().isCreated());
+        return body(result).get("uuid").asText();
+    }
+
+    @Test
+    void createProduct_twoProductsWithOneManufacturerName_shareOneManufacturerRow() throws Exception {
+        String maker = unique("shared-maker");
+
+        String first = createProductWithManufacturer(maker);
+        String second = createProductWithManufacturer(maker);
+
+        long rows = manufacturerRepository.findAll().stream().filter(m -> maker.equals(m.getName())).count();
+        assertThat(rows).isEqualTo(1);
+        assertThat(inTransaction(() -> reload(first).getManufacturer().getId()))
+                .isEqualTo(inTransaction(() -> reload(second).getManufacturer().getId()));
+    }
+
+    @Test
+    void deleteProduct_leavesTheManufacturerItSharesWithAnotherProduct() throws Exception {
+        String maker = unique("shared-maker");
+        String first = createProductWithManufacturer(maker);
+        String second = createProductWithManufacturer(maker);
+
+        deleteWithBody("/product-service/product", bearer(user), Map.of("uuid", first)).andExpect(status().isOk());
+
+        assertThat(manufacturerRepository.findByName(maker)).isPresent();
+        assertThat(inTransaction(() -> reload(second).getManufacturer().getName())).isEqualTo(maker);
+    }
+
+    @Test
+    void removingOneProductRow_doesNotRemoveTheManufacturerAnotherProductUses() throws Exception {
+        String maker = unique("shared-maker");
+        String first = createProductWithManufacturer(maker);
+        String second = createProductWithManufacturer(maker);
+
+        inTransaction(() -> {
+            outboxRepository.findByUuid(UUID.fromString(first)).ifPresent(outboxRepository::delete);
+            productRepository.delete(reload(first));
+            return null;
+        });
+
+        assertThat(manufacturerRepository.findByName(maker)).isPresent();
+        assertThat(inTransaction(() -> reload(second).getManufacturer().getName())).isEqualTo(maker);
+    }
+
+    @Test
+    void updateProduct_manufacturerNameOfAnotherProduct_reusesThatManufacturer() throws Exception {
+        String maker = unique("shared-maker");
+        String first = createProductWithManufacturer(maker);
+        String second = createProduct(user, 100.0, 0.0);
+
+        updateAt("/product-service/product", Map.of("uuid", second, "manufacturer", maker)).andExpect(status().isOk());
+
+        assertThat(manufacturerRepository.findAll().stream().filter(m -> maker.equals(m.getName())).count()).isEqualTo(1);
+        assertThat(inTransaction(() -> reload(second).getManufacturer().getId()))
+                .isEqualTo(inTransaction(() -> reload(first).getManufacturer().getId()));
+    }
+
+    @Test
+    void putCategory_stillUpdatesAProduct_asADeprecatedAlias() throws Exception {
+        String uuid = createProduct(user, 100.0, 0.0);
+
+        updateAt("/product-service/category", Map.of("uuid", uuid, "description", "through the old path"))
+                .andExpect(status().isOk());
+
+        assertThat(reload(uuid).getDescription()).isEqualTo("through the old path");
+    }
+
+    @Test
+    void putProduct_withMalformedUuid_returns400() throws Exception {
+        updateAt("/product-service/product", Map.of("uuid", "not-a-uuid", "description", "x"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void putProduct_withNegativePrice_returns400() throws Exception {
+        String uuid = createProduct(user, 100.0, 0.0);
+
+        updateAt("/product-service/product", Map.of("uuid", uuid, "price", -1.0)).andExpect(status().isBadRequest());
+
+        assertThat(reload(uuid).getPrice().getAmount()).isEqualTo(100.0);
+    }
+
+    @Test
+    void putProduct_withZeroPrice_meansNotGiven() throws Exception {
+        String uuid = createProduct(user, 100.0, 0.0);
+
+        updateAt("/product-service/product", Map.of("uuid", uuid, "price", 0.0, "description", "only text"))
+                .andExpect(status().isOk());
+
+        assertThat(reload(uuid).getPrice().getAmount()).isEqualTo(100.0);
+        assertThat(reload(uuid).getDescription()).isEqualTo("only text");
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {-1.0, 100.0, 150.0})
+    void putProduct_withDiscountOutsideZeroToBelowHundred_returns400(double discount) throws Exception {
+        String uuid = createProduct(user, 100.0, 0.0);
+
+        updateAt("/product-service/product", Map.of("uuid", uuid, "price", 50.0, "discount", discount))
+                .andExpect(status().isBadRequest());
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {-1.0, 100.0, 150.0})
+    void createProduct_withDiscountOutsideZeroToBelowHundred_returns400(double discount) throws Exception {
+        String category = createCategory(user, unique("category"));
+
+        mvc.perform(post("/product-service/product")
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(productRequest(unique("product"), category, 10.0, discount))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createProduct_withZeroPrice_returns400() throws Exception {
+        String category = createCategory(user, unique("category"));
+
+        mvc.perform(post("/product-service/product")
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(productRequest(unique("product"), category, 0.0, 0.0))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createProduct_withoutTags_returns201() throws Exception {
+        String category = createCategory(user, unique("category"));
+        Map<String, Object> request = new HashMap<>(productRequest(unique("product"), category, 10.0, 0.0));
+        request.remove("tags");
+
+        mvc.perform(post("/product-service/product")
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(request)))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void createProduct_withAnImageUrlThatIsNotHttp_returns400() throws Exception {
+        String category = createCategory(user, unique("category"));
+        Map<String, Object> request = new HashMap<>(productRequest(unique("product"), category, 10.0, 0.0));
+        request.put("imageUrl", "javascript:alert(1)");
+
+        mvc.perform(post("/product-service/product")
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(request)))
                 .andExpect(status().isBadRequest());
     }
 }

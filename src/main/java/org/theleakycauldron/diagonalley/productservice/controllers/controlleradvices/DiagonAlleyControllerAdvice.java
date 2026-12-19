@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.theleakycauldron.diagonalley.productservice.exceptions.CategoryAlreadyExistsException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.CategoryNotFoundException;
+import org.theleakycauldron.diagonalley.productservice.exceptions.ProductAlreadyDeletedException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.ProductAlreadyExistsException;
 import org.theleakycauldron.diagonalley.productservice.exceptions.ProductNotFoundException;
 
@@ -32,6 +33,11 @@ public class DiagonAlleyControllerAdvice {
 
     @ExceptionHandler(ProductAlreadyExistsException.class)
     public ResponseEntity<ErrorResponse> productAlreadyExists(ProductAlreadyExistsException ex){
+        return ResponseEntity.status(409).body(ErrorResponse.create(ex, HttpStatusCode.valueOf(409), ex.getMessage()));
+    }
+
+    @ExceptionHandler(ProductAlreadyDeletedException.class)
+    public ResponseEntity<ErrorResponse> productAlreadyDeleted(ProductAlreadyDeletedException ex){
         return ResponseEntity.status(409).body(ErrorResponse.create(ex, HttpStatusCode.valueOf(409), ex.getMessage()));
     }
 

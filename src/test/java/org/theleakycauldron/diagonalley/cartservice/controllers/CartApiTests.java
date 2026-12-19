@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -305,7 +304,6 @@ class CartApiTests extends AbstractApiTests {
 
     // ---- C2, C3: order items ----
 
-    @Disabled("C2/C3: order items are never linked to their order, so the stored order has none")
     @Test
     void checkout_storesTheItemsOfTheOrder() throws Exception {
         String productUuid = createProduct(user, 100.0, 0.0);
@@ -326,7 +324,6 @@ class CartApiTests extends AbstractApiTests {
 
     // ---- C12: quantities ----
 
-    @Disabled("C12: a quantity of zero or less is accepted when adding")
     @ParameterizedTest
     @ValueSource(ints = {0, -1})
     void addItem_withNonPositiveQuantity_returns400(int quantity) throws Exception {
@@ -336,11 +333,75 @@ class CartApiTests extends AbstractApiTests {
         addToCart(token, productUuid, quantity, 100.0).andExpect(status().isBadRequest());
     }
 
-    @Disabled("C12: a negative quantity is accepted when updating")
     @Test
     void updateItem_withNegativeQuantity_returns400() throws Exception {
         String productUuid = cartWithOneItem(user);
 
         updateQuantity(token, user, productUuid, -1).andExpect(status().isBadRequest());
+    }
+
+    // ---- C4, C13, C12: new behaviour ----
+
+    @Test
+    void addItem_forAProductAlreadyInTheCart_mergesIntoOneLine() throws Exception {
+        String productUuid = createProduct(user, 100.0, 0.0);
+        getCart(token, user).andExpect(status().isOk());
+        addToCart(token, productUuid, 2, 100.0).andExpect(status().isOk());
+        addToCart(token, productUuid, 3, 100.0).andExpect(status().isOk());
+
+        assertThat(storedCartItems(user)).extracting(StoredItem::productId, StoredItem::quantity, StoredItem::unitPrice)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(productUuid, 5, 100.0));
+        assertThat(inTransaction(() -> cartRepository.findCartByUserId(user).orElseThrow().getTotalPrice())).isEqualTo(500.0);
+    }
+
+    @Test
+    void addItem_whenTheUserHasNoCartYet_createsTheCart() throws Exception {
+        String productUuid = createProduct(user, 100.0, 0.0);
+
+        addToCart(token, productUuid, 1, 100.0).andExpect(status().isOk());
+
+        assertThat(storedCartItems(user)).extracting(StoredItem::productId).containsExactly(productUuid);
+    }
+
+    @Test
+    void addItem_withoutAProductId_returns400() throws Exception {
+        mvc.perform(post("/cart-service/item")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("quantity", 1))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void removeItem_withoutAProductId_returns400() throws Exception {
+        deleteWithBody("/cart-service/item", token, Map.of())
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void updateItem_withZero_removesTheLine() throws Exception {
+        String productUuid = cartWithOneItem(user);
+
+        updateQuantity(token, user, productUuid, 0).andExpect(status().isOk());
+
+        assertThat(storedCartItems(user)).isEmpty();
+    }
+
+    @Test
+    void checkout_withAnEmptyCart_returns409AndCreatesNoOrder() throws Exception {
+        getCart(token, user).andExpect(status().isOk());
+
+        checkout(token, user).andExpect(status().isConflict());
+
+        assertThat(orderRepository.findAllOrdersByUserId(user)).isEmpty();
+    }
+
+    @Test
+    void cart_twoCartsForOneUser_areRefusedByTheDatabase() {
+        String email = uniqueEmail();
+        cartRepository.saveAndFlush(Cart.builder().userId(email).uuid(UUID.randomUUID()).items(new java.util.ArrayList<>()).build());
+
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> cartRepository.saveAndFlush(Cart.builder().userId(email).uuid(UUID.randomUUID()).items(new java.util.ArrayList<>()).build()));
     }
 }

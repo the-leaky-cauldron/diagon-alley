@@ -1,5 +1,7 @@
 package org.theleakycauldron.diagonalley.cartservice.services.implementations;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -7,6 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyAddItemToCartRequestDTO;
@@ -19,7 +22,8 @@ import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyUpdateCartRe
 import org.theleakycauldron.diagonalley.cartservice.entities.Cart;
 import org.theleakycauldron.diagonalley.cartservice.entities.CartItem;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.CartAlreadyEmptyException;
-import org.theleakycauldron.diagonalley.cartservice.exceptions.InvalidCartToAddCartItemsException;
+import org.theleakycauldron.diagonalley.cartservice.exceptions.EmptyCartCheckoutException;
+import org.theleakycauldron.diagonalley.cartservice.exceptions.InvalidItemQuantityException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoCartFoundException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoItemFoundInCartException;
 import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBCartItemRepository;
@@ -63,36 +67,39 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
 
     @Override
     public DiagonAlleyAddItemToCartResponseDTO addItemToCart(String userId, DiagonAlleyAddItemToCartRequestDTO request) {
-        
-        Cart cart = null;
-        LocalDateTime now = LocalDateTime.now();
-        
-        Optional<Cart> cartOptional = cartRepository.findCartByUserId(userId);
 
-        // Checking whether cart is available or not. 
-        // If not create a new cart add items into it
-        if(cartOptional.isEmpty()){
-
-            throw new InvalidCartToAddCartItemsException("Can't add cart item to invalid cart");
-
+        if(request.getQuantity() < 1) {
+            throw new InvalidItemQuantityException("Quantity must be at least 1");
         }
+
+        LocalDateTime now = LocalDateTime.now();
 
         // The buyer does not set the price. The product's own selling price is used.
         double unitPrice = productService.getSellingPrice(request.getProductUuid());
 
-        // Building cart item for cart
-        CartItem cartItem = CartItem.builder()
-                                .productId(request.getProductUuid())
-                                .quantity(request.getQuantity())
-                                .unitPrice(unitPrice)
-                                .build();
+        // A user without a cart gets one
+        Cart cart = findOrCreateCart(userId);
 
-        cart = cartOptional.get();
+        // One line per product: adding it again raises the quantity, at today's price
+        Optional<CartItem> existingItem = cart.getItems().stream()
+                .filter(item -> item.getProductId().equals(request.getProductUuid()))
+                .findFirst();
+        if(existingItem.isPresent()) {
+            CartItem cartItem = existingItem.get();
+            cartItem.setQuantity(cartItem.getQuantity() + request.getQuantity());
+            cartItem.setUnitPrice(unitPrice);
+        } else {
+            CartItem cartItem = CartItem.builder()
+                                    .productId(request.getProductUuid())
+                                    .quantity(request.getQuantity())
+                                    .unitPrice(unitPrice)
+                                    .build();
+            cartItem.setCart(cart);
+            cart.getItems().add(cartItem);
+        }
+
         cart.setUpdatedAt(now);
-        cart.getItems().add(cartItem);
-        cart.setTotalPrice(cart.getTotalPrice() + (unitPrice * request.getQuantity()));
-
-        cartItem.setCart(cart);
+        recalculateTotal(cart);
 
         Cart updatedCart = cartRepository.save(cart);
 
@@ -112,34 +119,11 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         
         Cart cart = cartOptional.get();
 
-//        Stream<CartItem> cartItemsStream = cart.getItems().stream();
-
-//        Predicate<CartItem> predicate = cartItem -> cartItem.getProductId().equals(productId);
-//        CartItem cartItem = cartItemsStream.filter(item -> item.getProductId().equals(productId)).findFirst().orElseThrow(() -> new RuntimeException("Item not found in the cart"));
-//        int cartItemQuantity = cartItem.getQuantity();
-//        Double cartItemUnitPrice = cartItem.getUnitPrice();
-//        List<CartItem> updatedCartList = cart.getItems().stream().filter(item -> !item.getProductId().equals(productId)).collect(Collectors.toCollection(ArrayList::new));
-//        cart.setItems(updatedCartList);
-
-        List<CartItem> cartItems = cart.getItems();
-
-        int cartItemQuantity = 0;
-        double cartItemUnitPrice = 0;
-
-        for(CartItem cartItem : cartItems){
-            if(cartItem.getProductId().equals(productId)){
-                cartItemQuantity = cartItem.getQuantity();
-                cartItemUnitPrice = cartItem.getUnitPrice();
-            }
-        }
-
-        cartItems.removeIf(cartItem -> cartItem.getProductId().equals(productId));
-        cart.setItems(cartItems);
+        cart.getItems().removeIf(cartItem -> cartItem.getProductId().equals(productId));
 
         cart.setUpdatedAt(LocalDateTime.now());
+        recalculateTotal(cart);
 
-        cart.setTotalPrice(cart.getTotalPrice() - (cartItemQuantity * cartItemUnitPrice));
-        
         cartRepository.save(cart);
 
         return DiagonAlleyUtils.convertProductToCartResponseDTO(cart.getUuid().toString(), productId);
@@ -147,7 +131,11 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
 
     @Override
     public DiagonAlleyUpdateCartResponseDTO updateItemQuantity(String userId, String productId, int quantity) {
-    
+
+        if(quantity < 0) {
+            throw new InvalidItemQuantityException("Quantity cannot be negative");
+        }
+
         Cart cart = cartRepository.findCartByUserId(userId).orElseThrow(() -> new NoCartFoundException("No cart found"));
         LocalDateTime now = LocalDateTime.now();
         cart.setUpdatedAt(now);
@@ -157,8 +145,6 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
                 .findFirst()
                 .orElseThrow(() -> new NoItemFoundInCartException("No such item found in cart"));
 
-        int cartItemQuantity = cartItem.getQuantity();
-
         if (quantity == 0) {
             // ✅ Explicitly remove the item from the database
             cartItemRepository.delete(cartItem);
@@ -167,9 +153,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
             cartItem.setQuantity(quantity);
         }
 
-        // ✅ Update the total price in cart
-        double effectivePrice = cart.getTotalPrice() - (cartItemQuantity * cartItem.getUnitPrice()) + (quantity * cartItem.getUnitPrice());
-        cart.setTotalPrice(effectivePrice);
+        recalculateTotal(cart);
 
         // ✅ Save cart
         cartRepository.save(cart);
@@ -180,28 +164,8 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
 
     @Override
     public DiagonAlleyGetCartResponseDTO getCart(String userId) {
-        
-        LocalDateTime now = LocalDateTime.now();
-        Optional<Cart> cartOptional = cartRepository.findCartByUserId(userId);
 
-        Cart cart;
-        if(cartOptional.isEmpty()) {
-
-            cart = Cart.builder()
-                        .userId(userId)
-                        .uuid(UUID.randomUUID())
-                        .items(new ArrayList<>())
-                        .isDeleted(false)
-                        .createdAt(now)
-                        .updatedAt(now)
-                        .build();
-            cartRepository.save(cart);
-            
-        }else {
-            cart = cartOptional.get();
-        }
-
-        return DiagonAlleyUtils.convertCartToGetCartResponseDTO(cart);
+        return DiagonAlleyUtils.convertCartToGetCartResponseDTO(findOrCreateCart(userId));
 
     }
 
@@ -237,6 +201,10 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         // TODO: Create new Exception
         Cart cart = cartOptional.orElseThrow(() -> new NoCartFoundException("No cart found"));
 
+        if(cart.getItems().isEmpty()) {
+            throw new EmptyCartCheckoutException("Cannot check out an empty cart");
+        }
+
         double totalPrice = cart.getTotalPrice();
         List<CartItem> cartItems = cart.getItems();
 
@@ -258,7 +226,8 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
                         .isDeleted(false)
                         .uuid(uuid)
                         .build();
-        
+        order.getOrderItems().forEach(orderItem -> orderItem.setOrder(order));
+
         // No transaction is open while Stripe is called. If it fails, nothing has been stored yet.
         DiagonAlleyPaymentSessionDTO paymentSession = paymentService.createPaymentSession(order);
         order.setStripeSessionId(paymentSession.getSessionId());
@@ -272,5 +241,37 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         return DiagonAlleyPaymentResponseDTO.builder()
                     .paymentLink(paymentSession.getPaymentLink())
                     .build();
+    }
+
+    private Cart findOrCreateCart(String userId) {
+        Optional<Cart> existing = cartRepository.findCartByUserId(userId);
+        if(existing.isPresent()) {
+            return existing.get();
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        Cart cart = Cart.builder()
+                    .userId(userId)
+                    .uuid(UUID.randomUUID())
+                    .items(new ArrayList<>())
+                    .isDeleted(false)
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build();
+        try {
+            return cartRepository.save(cart);
+        } catch (DataIntegrityViolationException e) {
+            // A request of the same user created the cart first (userId is unique)
+            return cartRepository.findCartByUserId(userId).orElseThrow(() -> e);
+        }
+    }
+
+    // The total always comes from the lines, so it cannot drift from them
+    private void recalculateTotal(Cart cart) {
+        BigDecimal total = BigDecimal.ZERO;
+        for(CartItem item : cart.getItems()) {
+            total = total.add(BigDecimal.valueOf(item.getUnitPrice()).multiply(BigDecimal.valueOf(item.getQuantity())));
+        }
+        cart.setTotalPrice(total.setScale(2, RoundingMode.HALF_UP).doubleValue());
     }
 }

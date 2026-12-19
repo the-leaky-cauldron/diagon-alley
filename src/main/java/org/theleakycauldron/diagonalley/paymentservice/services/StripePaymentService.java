@@ -1,5 +1,7 @@
 package org.theleakycauldron.diagonalley.paymentservice.services;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,7 +43,7 @@ public class StripePaymentService implements DiagonAlleyPaymentService {
                 .setPriceData(
                     SessionCreateParams.LineItem.PriceData.builder()
                         .setCurrency("inr")
-                        .setUnitAmount(order.getBillAmount().longValue() * 100) // Convert to paise
+                        .setUnitAmount(toPaise(order.getBillAmount()))
                         .setProductData(
                             SessionCreateParams.LineItem.PriceData.ProductData.builder()
                                 .setName("Order #" + order.getTrackingNumber())
@@ -74,6 +76,11 @@ public class StripePaymentService implements DiagonAlleyPaymentService {
         } catch (Exception e) {
             throw new StripeSessionNotCreatedException("Error creating Stripe session", e);
         }
+    }
+
+    // Rupees to paise through BigDecimal, so 100.75 becomes 10075 and nothing is dropped
+    private static long toPaise(double rupees) {
+        return BigDecimal.valueOf(rupees).movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
     }
 
     @Override

@@ -55,11 +55,20 @@ public class DiagonAlleyProductController {
 
     }
 
-    @PutMapping("/category")
-    public ResponseEntity<DiagonAlleyResponseDTO> modifyCategory(@RequestBody @Valid DiagonAlleyUpdateProductRequestDTO requestDTO){
+    @PutMapping("/product")
+    public ResponseEntity<DiagonAlleyResponseDTO> modifyProduct(@RequestBody @Valid DiagonAlleyUpdateProductRequestDTO requestDTO){
         DiagonAlleyUpdateProductResponseDTO responseDTO = diagonAlleyService.updateProduct(requestDTO);
         responseDTO.setStatusCode(200);
         return ResponseEntity.status(200).body(responseDTO);
+    }
+
+    /**
+     * @deprecated updates a product, not a category. Use {@code PUT /product-service/product}.
+     */
+    @Deprecated
+    @PutMapping("/category")
+    public ResponseEntity<DiagonAlleyResponseDTO> modifyCategory(@RequestBody @Valid DiagonAlleyUpdateProductRequestDTO requestDTO){
+        return modifyProduct(requestDTO);
     }
 
     @GetMapping("/product")

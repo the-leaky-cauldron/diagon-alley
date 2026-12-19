@@ -105,6 +105,7 @@ public class DiagonAlleyOrderServiceImpl implements DiagonAlleyOrderService{
         Order order = persistedOrder.get();
         order.setUpdatedAt(now);
         order.setDeleted(true);
+        orderRepository.save(order);
     }
 
     @Override

@@ -17,7 +17,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -116,7 +115,6 @@ class StripePaymentServiceTests {
         assertInstanceOf(ApiConnectionException.class, thrown.getCause());
     }
 
-    @Disabled("C10: the amount sent to Stripe drops the paise (longValue() * 100)")
     @Test
     void createPaymentSession_keepsPaiseInTheAmount() {
         stubSessionUrl("https://checkout.stripe.test/abc");

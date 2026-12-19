@@ -14,5 +14,8 @@ import java.util.Optional;
 @Repository
 public interface DiagonAlleyRDBManufacturerRepository extends JpaRepository<Manufacturer, Long> {
     Optional<Manufacturer> findByName(String name);
+
+    // Older data can hold several manufacturers with one name; any of them will do
+    Optional<Manufacturer> findFirstByNameOrderByIdAsc(String name);
     void deleteByName(String name);
 }

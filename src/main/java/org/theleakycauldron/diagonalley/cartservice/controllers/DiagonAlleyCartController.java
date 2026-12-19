@@ -12,6 +12,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
+import jakarta.validation.Valid;
+
 @RestController
 @RequestMapping("/cart-service")
 @Tag(name = "Diagon alley Cart API", description = "API for managing cart")
@@ -31,7 +33,7 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @PostMapping("/item")
-    public ResponseEntity<DiagonAlleyAddItemToCartResponseDTO> addItemToCart(@RequestBody DiagonAlleyAddItemToCartRequestDTO request) {
+    public ResponseEntity<DiagonAlleyAddItemToCartResponseDTO> addItemToCart(@RequestBody @Valid DiagonAlleyAddItemToCartRequestDTO request) {
 
         DiagonAlleyAddItemToCartResponseDTO createCartResponseDTO = cartService.addItemToCart(currentUserId(), request);
 
@@ -45,7 +47,7 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "500", description = "any server error")
     })
     @DeleteMapping("/item")
-    public ResponseEntity<DiagonAlleyRemoveItemFromCartResponseDTO> removeItemFromCart(@RequestBody DiagonAlleyRemoveItemFromCartRequestDTO request) {
+    public ResponseEntity<DiagonAlleyRemoveItemFromCartResponseDTO> removeItemFromCart(@RequestBody @Valid DiagonAlleyRemoveItemFromCartRequestDTO request) {
 
         DiagonAlleyRemoveItemFromCartResponseDTO deleteCartResponseDTO = cartService.removeItemFromCart(currentUserId(), request.getProductId());
 

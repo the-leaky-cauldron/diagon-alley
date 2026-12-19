@@ -17,7 +17,6 @@ import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -76,7 +75,6 @@ class DiagonAlleyOutboxEventListenerTests {
         verify(outboxRepository).save(outbox);
     }
 
-    @Disabled("C6: product deletion is published to the create topic")
     @Test
     void publishOutboxCreateEvent_forDeletedProduct_sendsToDeleteTopic() {
         listener.publishOutboxCreateEvent(OutboxEventDTO.builder().outbox(outbox).isDeleted(true).build());

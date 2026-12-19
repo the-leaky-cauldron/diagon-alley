@@ -19,13 +19,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -39,7 +39,8 @@ import org.theleakycauldron.diagonalley.cartservice.dtos.DiagonAlleyUpdateCartRe
 import org.theleakycauldron.diagonalley.cartservice.entities.Cart;
 import org.theleakycauldron.diagonalley.cartservice.entities.CartItem;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.CartAlreadyEmptyException;
-import org.theleakycauldron.diagonalley.cartservice.exceptions.InvalidCartToAddCartItemsException;
+import org.theleakycauldron.diagonalley.cartservice.exceptions.EmptyCartCheckoutException;
+import org.theleakycauldron.diagonalley.cartservice.exceptions.InvalidItemQuantityException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoCartFoundException;
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoItemFoundInCartException;
 import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBCartItemRepository;
@@ -109,7 +110,6 @@ class DiagonAlleyCartServiceImplTests {
         verify(cartRepository).save(cart);
     }
 
-    @Disabled("C13: adding to a cart that does not exist yet should create the cart, not fail")
     @Test
     void addItemToCart_createsCartWhenMissing() {
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.empty());
@@ -126,7 +126,6 @@ class DiagonAlleyCartServiceImplTests {
         assertEquals("product-1", response.getProductId());
     }
 
-    @Disabled("C4: adding the same product twice should merge into one row")
     @Test
     void addItemToCart_mergesQuantityForSameProduct() {
         CartItem existing = CartItem.builder().productId("product-1").quantity(1).unitPrice(10.0).build();
@@ -146,7 +145,6 @@ class DiagonAlleyCartServiceImplTests {
         assertEquals(30.0, cart.getTotalPrice());
     }
 
-    @Disabled("C12: zero or negative quantities should be rejected")
     @ParameterizedTest
     @ValueSource(ints = {0, -1, -10})
     void addItemToCart_rejectsNonPositiveQuantity(int quantity) {
@@ -154,7 +152,7 @@ class DiagonAlleyCartServiceImplTests {
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(cart)).thenReturn(cart);
 
-        assertThrows(RuntimeException.class,
+        assertThrows(InvalidItemQuantityException.class,
                 () -> service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", quantity)));
         assertEquals(0, cart.getItems().size());
         assertEquals(0.0, cart.getTotalPrice());
@@ -180,7 +178,6 @@ class DiagonAlleyCartServiceImplTests {
         verify(cartRepository).save(cart);
     }
 
-    @Disabled("C4: removing a product held in two rows must subtract both prices")
     @Test
     void removeItemFromCart_withDuplicateRowsLeavesCorrectTotal() {
         Cart cart = Cart.builder()
@@ -251,7 +248,6 @@ class DiagonAlleyCartServiceImplTests {
         verify(cartRepository).save(cart);
     }
 
-    @Disabled("C12: a negative quantity should be rejected")
     @Test
     void updateItemQuantity_rejectsNegativeQuantity() {
         CartItem cartItem = CartItem.builder().productId("product-1").quantity(2).unitPrice(12.0).build();
@@ -263,7 +259,7 @@ class DiagonAlleyCartServiceImplTests {
                 .build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
 
-        assertThrows(RuntimeException.class, () -> service.updateItemQuantity("user-1", "product-1", -1));
+        assertThrows(InvalidItemQuantityException.class, () -> service.updateItemQuantity("user-1", "product-1", -1));
         assertEquals(2, cartItem.getQuantity());
         assertEquals(24.0, cart.getTotalPrice());
     }
@@ -448,7 +444,6 @@ class DiagonAlleyCartServiceImplTests {
         verify(orderService, never()).createOrder(any());
     }
 
-    @Disabled("C2: each order item must point back to its order, or it is not saved with the order")
     @Test
     void checkout_linksEveryOrderItemToItsOrder() {
         Cart cart = cartWithOneItem();
@@ -464,16 +459,110 @@ class DiagonAlleyCartServiceImplTests {
         order.getOrderItems().forEach(item -> assertSame(order, item.getOrder()));
     }
 
-    @Disabled("C12: an empty cart must not be checked out")
     @Test
     void checkout_rejectsEmptyCart() {
         Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
         when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
 
-        assertThrows(RuntimeException.class, () -> service.checkout("user-1"));
+        assertThrows(EmptyCartCheckoutException.class, () -> service.checkout("user-1"));
 
         verify(orderService, never()).createOrder(any());
         verify(paymentService, never()).createPaymentSession(any());
+    }
+
+    @Test
+    void addItemToCart_forAProductAlreadyInTheCart_takesTheCurrentPrice() {
+        CartItem existing = CartItem.builder().productId("product-1").quantity(1).unitPrice(10.0).build();
+        Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1")
+                .items(new ArrayList<>(List.of(existing))).totalPrice(10.0).build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.save(cart)).thenReturn(cart);
+        when(productService.getSellingPrice("product-1")).thenReturn(12.0);
+
+        service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 2));
+
+        assertEquals(1, cart.getItems().size());
+        assertEquals(3, existing.getQuantity());
+        assertEquals(12.0, existing.getUnitPrice());
+        assertEquals(36.0, cart.getTotalPrice());
+    }
+
+    @Test
+    void addItemToCart_roundsTheTotalToTwoDecimals() {
+        Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.save(cart)).thenReturn(cart);
+        when(productService.getSellingPrice("product-1")).thenReturn(0.1);
+
+        service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 3));
+
+        assertEquals(0.3, cart.getTotalPrice());
+    }
+
+    @Test
+    void addItemToCart_repairsATotalThatNoLongerMatchesTheLines() {
+        Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(999.0).build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.save(cart)).thenReturn(cart);
+
+        service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 1));
+
+        assertEquals(10.0, cart.getTotalPrice());
+    }
+
+    @Test
+    void addItemToCart_whenAnotherRequestCreatedTheCartFirst_usesThatCart() {
+        Cart winner = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.empty(), Optional.of(winner));
+        when(cartRepository.save(any(Cart.class)))
+                .thenThrow(new DataIntegrityViolationException("unique index idx_user_id"))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 1));
+
+        assertEquals(1, winner.getItems().size());
+    }
+
+    @Test
+    void getCart_whenAnotherRequestCreatedTheCartFirst_returnsThatCart() {
+        Cart winner = Cart.builder().uuid(UUID.randomUUID()).userId("user-1").items(new ArrayList<>()).totalPrice(0.0).build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.empty(), Optional.of(winner));
+        when(cartRepository.save(any(Cart.class))).thenThrow(new DataIntegrityViolationException("unique index idx_user_id"));
+
+        DiagonAlleyGetCartResponseDTO response = service.getCart("user-1");
+
+        assertEquals("user-1", response.getUserId());
+    }
+
+    @Test
+    void removeItemFromCart_recalculatesTheTotalFromTheRemainingLines() {
+        Cart cart = Cart.builder()
+                .uuid(UUID.randomUUID())
+                .userId("user-1")
+                .items(new ArrayList<>(List.of(
+                        CartItem.builder().productId("product-1").quantity(1).unitPrice(10.0).build(),
+                        CartItem.builder().productId("product-2").quantity(3).unitPrice(5.0).build()
+                )))
+                .totalPrice(0.0)
+                .build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+
+        service.removeItemFromCart("user-1", "product-1");
+
+        assertEquals(15.0, cart.getTotalPrice());
+    }
+
+    @Test
+    void updateItemQuantity_recalculatesTheTotalFromTheLines() {
+        CartItem first = CartItem.builder().productId("product-1").quantity(1).unitPrice(10.0).build();
+        CartItem second = CartItem.builder().productId("product-2").quantity(1).unitPrice(5.0).build();
+        Cart cart = Cart.builder().uuid(UUID.randomUUID()).userId("user-1")
+                .items(new ArrayList<>(List.of(first, second))).totalPrice(0.0).build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+
+        service.updateItemQuantity("user-1", "product-1", 4);
+
+        assertEquals(45.0, cart.getTotalPrice());
     }
 
     private DiagonAlleyPaymentSessionDTO session() {
