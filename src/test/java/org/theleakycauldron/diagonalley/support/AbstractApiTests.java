@@ -1,12 +1,14 @@
 package org.theleakycauldron.diagonalley.support;
 
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.LocalDateTime;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +31,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBCartRepository;
 import org.theleakycauldron.diagonalley.orderservice.repositories.DiagonAlleyOrderRepository;
+import org.theleakycauldron.diagonalley.orderservice.entities.Order;
 import org.theleakycauldron.diagonalley.paymentservice.dtos.DiagonAlleyPaymentSessionDTO;
+import org.theleakycauldron.diagonalley.paymentservice.enums.PaymentStatus;
 import org.theleakycauldron.diagonalley.paymentservice.services.DiagonAlleyPaymentService;
 import org.theleakycauldron.diagonalley.productservice.repositories.DiagonAlleyElasticProductRepository;
 import org.theleakycauldron.diagonalley.productservice.repositories.DiagonAlleyRDBProductRepository;
@@ -51,6 +55,9 @@ import io.jsonwebtoken.security.Keys;
 public abstract class AbstractApiTests {
 
     protected static final String PAYMENT_LINK = "https://pay.test/session/abc";
+
+    /** Large enough that tests which do not care about stock never run out of it. */
+    protected static final int DEFAULT_STOCK = 1000;
 
     // Creating the real repository connects to Elasticsearch, and sending needs a Kafka broker
     @MockitoBean
@@ -92,6 +99,8 @@ public abstract class AbstractApiTests {
                         .sessionId("cs_test_" + UUID.randomUUID())
                         .paymentLink(PAYMENT_LINK)
                         .build());
+        // A session that Stripe closes without trouble. Tests of other outcomes stub their own.
+        when(paymentService.closePaymentSession(anyString())).thenReturn(PaymentStatus.FAILED);
     }
 
     // ---- identities and tokens ----
@@ -149,6 +158,10 @@ public abstract class AbstractApiTests {
     }
 
     protected Map<String, Object> productRequest(String name, String category, double price, double discount) {
+        return productRequest(name, category, price, discount, DEFAULT_STOCK);
+    }
+
+    protected Map<String, Object> productRequest(String name, String category, double price, double discount, int stock) {
         return Map.of(
                 "name", name,
                 "description", "A test product",
@@ -158,18 +171,93 @@ public abstract class AbstractApiTests {
                 "discount", discount,
                 "imageUrl", "https://example.com/image.png",
                 "tags", List.of("test"),
-                "rating", 4.5);
+                "rating", 4.5,
+                "stock", stock);
     }
 
-    /** Creates a category and a product through the API and returns the product uuid. */
+    /** Creates a category and a product with {@link #DEFAULT_STOCK} through the API and returns the product uuid. */
     protected String createProduct(String user, double price, double discount) throws Exception {
+        return createProduct(user, price, discount, DEFAULT_STOCK);
+    }
+
+    /** Creates a category and a product with the given stock through the API and returns the product uuid. */
+    protected String createProduct(String user, double price, double discount, int stock) throws Exception {
         String category = createCategory(user, unique("category"));
         ResultActions result = mvc.perform(post("/product-service/product")
                         .header("Authorization", bearer(user))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(productRequest(unique("product"), category, price, discount))))
+                        .content(json(productRequest(unique("product"), category, price, discount, stock))))
                 .andExpect(status().isCreated());
         return body(result).get("uuid").asText();
+    }
+
+    // ---- stock, read and changed only through the API ----
+
+    protected ResultActions getStock(String productId) throws Exception {
+        return mvc.perform(get("/inventory-service/stock/" + productId).header("Authorization", bearer(uniqueEmail())));
+    }
+
+    /** The available quantity of a product, which must exist. */
+    protected int stockOf(String productId) throws Exception {
+        ResultActions result = getStock(productId).andExpect(status().isOk());
+        return body(result).get("availableQuantity").asInt();
+    }
+
+    protected ResultActions adjustStockWithBody(String productId, String rawJson) throws Exception {
+        return mvc.perform(post("/inventory-service/stock/" + productId + "/adjust")
+                .header("Authorization", bearer(uniqueEmail()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(rawJson));
+    }
+
+    protected ResultActions adjustStock(String productId, int change) throws Exception {
+        return adjustStockWithBody(productId, json(Map.of("change", change)));
+    }
+
+    // ---- carts and checkout ----
+
+    /** One cart line to fill: this product, this quantity. */
+    public record Line(String productUuid, int quantity) {
+    }
+
+    /** Puts the lines in the user's cart, in the order given. Each add must succeed. */
+    protected void fillCart(String email, Line... lines) throws Exception {
+        String token = bearer(email);
+        for (Line line : lines) {
+            addToCart(token, line.productUuid(), line.quantity(), 1.0).andExpect(status().isOk());
+        }
+    }
+
+    protected ResultActions checkoutAs(String email) throws Exception {
+        return mvc.perform(post("/cart-service/checkout").header("Authorization", bearer(email)).param("userId", email));
+    }
+
+    /** Fills the user's cart with the product, checks out successfully, and returns the order uuid. */
+    protected String placeOrderOf(String email, String productUuid, int quantity) throws Exception {
+        fillCart(email, new Line(productUuid, quantity));
+        checkoutAs(email).andExpect(status().isOk());
+        return orderRepository.findAllOrdersByUserId(email).get(0).getUuid().toString();
+    }
+
+    /** Makes an order look {@code minutes} old by moving its creation time back. */
+    protected void ageOrder(String orderUuid, long minutes) {
+        Order order = orderRepository.findOrderByUuid(UUID.fromString(orderUuid)).orElseThrow();
+        order.setCreatedAt(LocalDateTime.now().minusMinutes(minutes));
+        orderRepository.save(order);
+    }
+
+    /** The Kafka messages sent to {@code order-status-changed} that mention this user. */
+    protected List<String> statusEventsFor(String email) {
+        return mockingDetails(kafkaTemplate).getInvocations().stream()
+                .filter(i -> i.getArguments().length == 2 && "order-status-changed".equals(i.getArguments()[0]))
+                .map(i -> String.valueOf(i.getArguments()[1]))
+                .filter(message -> message.contains(email))
+                .toList();
+    }
+
+    /** How many status events for this user carry this status. */
+    protected long statusEventsFor(String email, String orderStatus) {
+        return statusEventsFor(email).stream().filter(message -> message.contains(orderStatus)).count();
     }
 
     protected ResultActions getCart(String token, String userIdParam) throws Exception {

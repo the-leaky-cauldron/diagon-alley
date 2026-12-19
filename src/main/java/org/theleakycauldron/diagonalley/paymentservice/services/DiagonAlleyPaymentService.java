@@ -14,4 +14,6 @@ public interface DiagonAlleyPaymentService {
      */
     PaymentStatus getPaymentStatus(String sessionId);
 
+    PaymentStatus closePaymentSession(String sessionId);
+
 }

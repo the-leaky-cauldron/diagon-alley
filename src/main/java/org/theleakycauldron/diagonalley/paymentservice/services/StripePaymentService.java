@@ -101,4 +101,9 @@ public class StripePaymentService implements DiagonAlleyPaymentService {
         return PaymentStatus.PENDING;
     }
 
+    @Override
+    public PaymentStatus closePaymentSession(String sessionId) {
+        throw new UnsupportedOperationException("Not implemented yet");
+    }
+
 }
