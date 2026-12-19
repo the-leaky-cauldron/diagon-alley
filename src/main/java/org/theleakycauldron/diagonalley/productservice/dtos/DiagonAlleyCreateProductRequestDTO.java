@@ -2,6 +2,7 @@ package org.theleakycauldron.diagonalley.productservice.dtos;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import lombok.AllArgsConstructor;
@@ -41,4 +42,8 @@ public class DiagonAlleyCreateProductRequestDTO {
 
     private List<String> tags;
     public double rating;
+
+    // Optional: missing means 0
+    @Min(0)
+    private Integer stock;
 }

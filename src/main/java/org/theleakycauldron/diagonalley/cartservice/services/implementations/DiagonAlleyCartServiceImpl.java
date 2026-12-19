@@ -31,6 +31,8 @@ import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBC
 import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBCartRepository;
 import org.theleakycauldron.diagonalley.cartservice.services.DiagonAlleyCartService;
 import org.theleakycauldron.diagonalley.commons.utils.DiagonAlleyUtils;
+import org.theleakycauldron.diagonalley.inventoryservice.exceptions.InsufficientStockException;
+import org.theleakycauldron.diagonalley.inventoryservice.services.DiagonAlleyStockService;
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderItem;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
@@ -47,6 +49,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
     private final DiagonAlleyPaymentService paymentService;
     private final DiagonAlleyRDBCartItemRepository cartItemRepository;
     private final DiagonAlleyProductService productService;
+    private final DiagonAlleyStockService stockService;
     private final TransactionTemplate transactionTemplate;
     private final TimeBasedReorderedGenerator timeBasedReorderedGenerator;
 
@@ -56,6 +59,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         DiagonAlleyPaymentService paymentService,
         DiagonAlleyRDBCartItemRepository cartItemRepository,
         DiagonAlleyProductService productService,
+        DiagonAlleyStockService stockService,
         TransactionTemplate transactionTemplate,
         TimeBasedReorderedGenerator timeBasedReorderedGenerator
     ) {
@@ -64,6 +68,7 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         this.paymentService = paymentService;
         this.cartItemRepository = cartItemRepository;
         this.productService = productService;
+        this.stockService = stockService;
         this.transactionTemplate = transactionTemplate;
         this.timeBasedReorderedGenerator = timeBasedReorderedGenerator;
     }
@@ -81,8 +86,18 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         // The buyer does not set the price. The product's own selling price is used.
         double unitPrice = productService.getSellingPrice(request.getProductUuid());
 
+        // Checked before a cart is created or changed, so a refused request leaves nothing behind
+        Optional<Cart> existingCart = cartRepository.findCartByUserId(userId);
+        int alreadyInCart = existingCart
+                .flatMap(existing -> existing.getItems().stream()
+                        .filter(item -> item.getProductId().equals(request.getProductUuid()))
+                        .findFirst())
+                .map(CartItem::getQuantity)
+                .orElse(0);
+        requireAvailable(request.getProductUuid(), (long) alreadyInCart + request.getQuantity());
+
         // A user without a cart gets one
-        Cart cart = findOrCreateCart(userId);
+        Cart cart = existingCart.orElseGet(() -> createCart(userId));
 
         // One line per product: adding it again raises the quantity, at today's price
         Optional<CartItem> existingItem = cart.getItems().stream()
@@ -141,13 +156,18 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         }
 
         Cart cart = cartRepository.findCartByUserId(userId).orElseThrow(() -> new NoCartFoundException("No cart found"));
-        LocalDateTime now = LocalDateTime.now();
-        cart.setUpdatedAt(now);
-
         CartItem cartItem = cart.getItems().stream()
                 .filter(item -> item.getProductId().equals(productId))
                 .findFirst()
                 .orElseThrow(() -> new NoItemFoundInCartException("No such item found in cart"));
+
+        // Taking a line out always works, even when the stock ran out
+        if (quantity > 0) {
+            requireAvailable(productId, quantity);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        cart.setUpdatedAt(now);
 
         if (quantity == 0) {
             // ✅ Explicitly remove the item from the database
@@ -249,11 +269,10 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
     }
 
     private Cart findOrCreateCart(String userId) {
-        Optional<Cart> existing = cartRepository.findCartByUserId(userId);
-        if(existing.isPresent()) {
-            return existing.get();
-        }
+        return cartRepository.findCartByUserId(userId).orElseGet(() -> createCart(userId));
+    }
 
+    private Cart createCart(String userId) {
         LocalDateTime now = LocalDateTime.now();
         Cart cart = Cart.builder()
                     .userId(userId)
@@ -268,6 +287,16 @@ public class DiagonAlleyCartServiceImpl implements DiagonAlleyCartService {
         } catch (DataIntegrityViolationException e) {
             // A request of the same user created the cart first (userId is unique)
             return cartRepository.findCartByUserId(userId).orElseThrow(() -> e);
+        }
+    }
+
+    // An early warning only: nothing is reserved, so checkout checks again
+    private void requireAvailable(String productId, long wanted) {
+        // A cart line holds an int, so it never takes more than that, however large the stock is
+        long available = Math.min(stockService.getAvailableQuantity(productId), Integer.MAX_VALUE);
+        if (wanted > available) {
+            throw new InsufficientStockException("Not enough stock for product " + productId
+                    + ": " + wanted + " wanted, " + available + " available");
         }
     }
 

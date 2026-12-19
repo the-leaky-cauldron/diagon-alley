@@ -4,6 +4,7 @@ import com.fasterxml.uuid.impl.TimeBasedReorderedGenerator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.theleakycauldron.diagonalley.commons.utils.DiagonAlleyUtils;
+import org.theleakycauldron.diagonalley.inventoryservice.services.DiagonAlleyStockService;
 import org.theleakycauldron.diagonalley.outboxservice.entities.*;
 import org.theleakycauldron.diagonalley.outboxservice.repositories.*;
 import org.theleakycauldron.diagonalley.outboxservice.services.*;
@@ -36,6 +37,7 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
     private final DiagonAlleyRDBManufacturerRepository  diagonAlleyRDBManufacturerRepository;
     private final DiagonAlleyRDBPriceRepository diagonAlleyRDBPriceRepository;
     private final DiagonAlleyElasticProductRepository diagonAlleyElasticProductRepository;
+    private final DiagonAlleyStockService diagonAlleyStockService;
 
     public DiagonAlleyProductServiceImpl(
             DiagonAlleyRDBProductRepository diagonAlleyRDBProductRepository,
@@ -45,7 +47,8 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
             DiagonAlleyOutboxEventPublisher diagonAlleyOutboxEventPublisher,
             DiagonAlleyRDBManufacturerRepository diagonAlleyRDBManufacturerRepository,
             DiagonAlleyRDBPriceRepository diagonAlleyRDBPriceRepository,
-            DiagonAlleyElasticProductRepository diagonAlleyElasticProductRepository ){
+            DiagonAlleyElasticProductRepository diagonAlleyElasticProductRepository,
+            DiagonAlleyStockService diagonAlleyStockService ){
         this.diagonAlleyRDBProductRepository = diagonAlleyRDBProductRepository;
         this.diagonAlleyRDBCategoryRepository = diagonAlleyRDBCategoryRepository;
         this.timeBasedReorderedGenerator = timeBasedReorderedGenerator;
@@ -54,6 +57,7 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
         this.diagonAlleyRDBManufacturerRepository = diagonAlleyRDBManufacturerRepository;
         this.diagonAlleyRDBPriceRepository = diagonAlleyRDBPriceRepository;
         this.diagonAlleyElasticProductRepository = diagonAlleyElasticProductRepository;
+        this.diagonAlleyStockService = diagonAlleyStockService;
     }
 
 
@@ -107,6 +111,9 @@ public class DiagonAlleyProductServiceImpl implements DiagonAlleyProductService 
                 .build();
 
         ProductJpaEntity savedProductJpaEntity = diagonAlleyRDBProductRepository.save(newProductJpaEntity);
+
+        // Same transaction as the product: if the stock cannot be saved, no product exists
+        diagonAlleyStockService.createStock(productUuid, requestDTO.getStock() == null ? 0 : requestDTO.getStock());
 
         Outbox outbox = Outbox.builder()
                 .productJpaEntity(savedProductJpaEntity)

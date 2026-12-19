@@ -32,6 +32,7 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "200", description = "item added to cart"),
             @ApiResponse(responseCode = "400", description = "quantity is below 1 or the request body is invalid"),
             @ApiResponse(responseCode = "404", description = "product does not exist or was deleted"),
+            @ApiResponse(responseCode = "409", description = "the quantity in the cart would be more than the available stock, the cart is unchanged"),
             @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
             @ApiResponse(responseCode = "403", description = "no token was sent"),
             @ApiResponse(responseCode = "500", description = "any server error")
@@ -67,6 +68,7 @@ public class DiagonAlleyCartController {
             @ApiResponse(responseCode = "200", description = "item quantity updated"),
             @ApiResponse(responseCode = "400", description = "quantity is negative"),
             @ApiResponse(responseCode = "404", description = "caller has no cart, or the item is not in it"),
+            @ApiResponse(responseCode = "409", description = "the quantity is more than the available stock, the cart is unchanged"),
             @ApiResponse(responseCode = "401", description = "token is invalid or expired"),
             @ApiResponse(responseCode = "403", description = "no token was sent"),
             @ApiResponse(responseCode = "500", description = "any server error")

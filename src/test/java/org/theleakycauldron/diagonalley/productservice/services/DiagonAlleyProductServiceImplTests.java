@@ -37,6 +37,7 @@ import org.theleakycauldron.diagonalley.productservice.dtos.DiagonAlleyUpdatePro
 import org.theleakycauldron.diagonalley.productservice.dtos.DiagonAlleyUpdateProductResponseDTO;
 import org.theleakycauldron.diagonalley.productservice.entities.Manufacturer;
 import org.theleakycauldron.diagonalley.productservice.entities.Price;
+import org.theleakycauldron.diagonalley.inventoryservice.services.DiagonAlleyStockService;
 import org.theleakycauldron.diagonalley.productservice.entities.ProductCategory;
 import org.theleakycauldron.diagonalley.productservice.entities.ProductJpaEntity;
 import org.theleakycauldron.diagonalley.productservice.entities.documents.ProductDocument;
@@ -63,6 +64,7 @@ class DiagonAlleyProductServiceImplTests {
     private DiagonAlleyElasticProductRepository elasticRepository;
     private DiagonAlleyRDBManufacturerRepository manufacturerRepository;
     private DiagonAlleyRDBPriceRepository priceRepository;
+    private DiagonAlleyStockService stockService;
     private DiagonAlleyProductServiceImpl service;
 
     @BeforeEach
@@ -74,6 +76,7 @@ class DiagonAlleyProductServiceImplTests {
         elasticRepository = mock(DiagonAlleyElasticProductRepository.class);
         manufacturerRepository = mock(DiagonAlleyRDBManufacturerRepository.class);
         priceRepository = mock(DiagonAlleyRDBPriceRepository.class);
+        stockService = mock(DiagonAlleyStockService.class);
         service = new DiagonAlleyProductServiceImpl(
                 productRepository,
                 categoryRepository,
@@ -82,7 +85,8 @@ class DiagonAlleyProductServiceImplTests {
                 outboxEventPublisher,
                 manufacturerRepository,
                 priceRepository,
-                elasticRepository);
+                elasticRepository,
+                stockService);
     }
 
     // ---- addProduct ----
@@ -118,6 +122,26 @@ class DiagonAlleyProductServiceImplTests {
 
         assertEquals(product.getUuid().toString(), response.getUuid());
         assertEquals("Product: Elder Wand has been created", response.getResponse());
+    }
+
+    @Test
+    void addProduct_createsTheStockRowOfTheProduct() {
+        arrangeSuccessfulAdd();
+
+        service.addProduct(productRequest(new ArrayList<>(), 7));
+
+        ArgumentCaptor<ProductJpaEntity> saved = ArgumentCaptor.forClass(ProductJpaEntity.class);
+        verify(productRepository).save(saved.capture());
+        verify(stockService).createStock(saved.getValue().getUuid(), 7);
+    }
+
+    @Test
+    void addProduct_withoutStock_createsARowOfZero() {
+        arrangeSuccessfulAdd();
+
+        service.addProduct(productRequest(new ArrayList<>(), null));
+
+        verify(stockService).createStock(any(), org.mockito.ArgumentMatchers.eq(0L));
     }
 
     @Test
@@ -377,10 +401,21 @@ class DiagonAlleyProductServiceImplTests {
         verify(outboxEventPublisher, never()).publishOutboxDeleteEvent(any());
     }
 
+    private void arrangeSuccessfulAdd() {
+        when(productRepository.findByName("Elder Wand")).thenReturn(Optional.empty());
+        when(categoryRepository.findByName("Wands")).thenReturn(Optional.of(ProductCategory.builder().name("Wands").build()));
+        when(productRepository.save(any(ProductJpaEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(outboxRepository.save(any(Outbox.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
     private DiagonAlleyCreateProductRequestDTO productRequest(List<String> tags) {
+        return productRequest(tags, null);
+    }
+
+    private DiagonAlleyCreateProductRequestDTO productRequest(List<String> tags, Integer stock) {
         return new DiagonAlleyCreateProductRequestDTO(
                 "Elder Wand", "Unbeatable", "Ollivanders", "Wands",
-                5000.0, 10.0, "https://example.com/wand.png", tags, 4.5);
+                5000.0, 10.0, "https://example.com/wand.png", tags, 4.5, stock);
     }
 
     private ProductJpaEntity existingProduct() {

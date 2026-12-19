@@ -45,6 +45,8 @@ import org.theleakycauldron.diagonalley.cartservice.exceptions.NoCartFoundExcept
 import org.theleakycauldron.diagonalley.cartservice.exceptions.NoItemFoundInCartException;
 import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBCartItemRepository;
 import org.theleakycauldron.diagonalley.cartservice.repositories.DiagonAlleyRDBCartRepository;
+import org.theleakycauldron.diagonalley.inventoryservice.exceptions.InsufficientStockException;
+import org.theleakycauldron.diagonalley.inventoryservice.services.DiagonAlleyStockService;
 import org.theleakycauldron.diagonalley.orderservice.entities.Order;
 import org.theleakycauldron.diagonalley.orderservice.entities.OrderStatus;
 import org.theleakycauldron.diagonalley.orderservice.services.DiagonAlleyOrderService;
@@ -66,6 +68,8 @@ class DiagonAlleyCartServiceImplTests {
 
     private DiagonAlleyProductService productService;
 
+    private DiagonAlleyStockService stockService;
+
     private PlatformTransactionManager transactionManager;
 
     private DiagonAlleyCartServiceImpl service;
@@ -77,11 +81,14 @@ class DiagonAlleyCartServiceImplTests {
         paymentService = Mockito.mock(DiagonAlleyPaymentService.class);
         cartItemRepository = Mockito.mock(DiagonAlleyRDBCartItemRepository.class);
         productService = Mockito.mock(DiagonAlleyProductService.class);
+        stockService = Mockito.mock(DiagonAlleyStockService.class);
+        // Plenty of stock, so these tests keep testing the cart and not the stock check
+        when(stockService.getAvailableQuantity(any())).thenReturn(Long.MAX_VALUE);
         transactionManager = Mockito.mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(productService.getSellingPrice(any())).thenReturn(10.0);
         service = new DiagonAlleyCartServiceImpl(cartRepository, orderService, paymentService, cartItemRepository,
-                productService, new TransactionTemplate(transactionManager),
+                productService, stockService, new TransactionTemplate(transactionManager),
                 com.fasterxml.uuid.Generators.timeBasedReorderedGenerator());
     }
 
@@ -247,6 +254,54 @@ class DiagonAlleyCartServiceImplTests {
         assertEquals(36.0, cart.getTotalPrice());
         verify(cartItemRepository, never()).delete(any());
         verify(cartRepository).save(cart);
+    }
+
+    @Test
+    void addItemToCart_beyondTheStock_throwsAndCreatesNoCart() {
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.empty());
+        when(stockService.getAvailableQuantity("product-1")).thenReturn(2L);
+
+        assertThrows(InsufficientStockException.class,
+                () -> service.addItemToCart("user-1", new DiagonAlleyAddItemToCartRequestDTO("product-1", 3)));
+
+        verify(cartRepository, never()).save(any());
+    }
+
+    @Test
+    void updateItemQuantity_beyondTheStock_throwsAndKeepsTheLine() {
+        CartItem cartItem = CartItem.builder().productId("product-1").quantity(2).unitPrice(12.0).build();
+        Cart cart = Cart.builder()
+                .uuid(UUID.randomUUID())
+                .userId("user-1")
+                .items(new ArrayList<>(List.of(cartItem)))
+                .totalPrice(24.0)
+                .build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(stockService.getAvailableQuantity("product-1")).thenReturn(2L);
+
+        assertThrows(InsufficientStockException.class, () -> service.updateItemQuantity("user-1", "product-1", 3));
+
+        assertEquals(2, cartItem.getQuantity());
+        verify(cartRepository, never()).save(any());
+    }
+
+    @Test
+    void updateItemQuantity_toZero_doesNotLookAtTheStock() {
+        CartItem cartItem = CartItem.builder().productId("product-1").quantity(2).unitPrice(12.0).build();
+        Cart cart = Cart.builder()
+                .uuid(UUID.randomUUID())
+                .userId("user-1")
+                .items(new ArrayList<>(List.of(cartItem)))
+                .totalPrice(24.0)
+                .build();
+        when(cartRepository.findCartByUserId("user-1")).thenReturn(Optional.of(cart));
+        when(cartRepository.save(cart)).thenReturn(cart);
+        when(stockService.getAvailableQuantity("product-1")).thenReturn(0L);
+
+        service.updateItemQuantity("user-1", "product-1", 0);
+
+        assertEquals(0, cart.getItems().size());
+        verify(stockService, never()).getAvailableQuantity(any());
     }
 
     @Test

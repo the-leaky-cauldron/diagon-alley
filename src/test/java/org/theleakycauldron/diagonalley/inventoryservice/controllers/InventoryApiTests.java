@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -50,7 +49,6 @@ class InventoryApiTests extends AbstractApiTests {
     // ---- GET /stock/{productId} ----
 
     @Test
-    @Disabled("5a: stock")
     void getStock_returnsTheProductIdAndTheAvailableQuantity() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
 
@@ -61,7 +59,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void getStock_forAnUnknownProduct_returns404() throws Exception {
         // A known product answers, so a 404 cannot just mean that the path does not exist
         assertThat(stockOf(createProduct(user, 100.0, 0.0, 1))).isEqualTo(1);
@@ -70,7 +67,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void getStock_forADeletedProduct_returns404() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 3);
         assertThat(stockOf(product)).isEqualTo(3);
@@ -80,7 +76,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void getStock_withAMalformedId_returns400() throws Exception {
         getStock("not-a-uuid").andExpect(status().isBadRequest());
     }
@@ -95,7 +90,6 @@ class InventoryApiTests extends AbstractApiTests {
     // ---- POST /stock/{productId}/adjust ----
 
     @Test
-    @Disabled("5a: stock")
     void adjust_addsToTheStockAndReturnsTheNewQuantity() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
 
@@ -108,7 +102,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_withANegativeChange_removesFromTheStock() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
 
@@ -120,7 +113,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_downToExactlyZero_isAllowed() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 4);
 
@@ -130,7 +122,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_belowZero_returns409AndChangesNothing() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 4);
 
@@ -140,7 +131,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_byTheLargestAllowedChange_isAccepted() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 0);
 
@@ -154,7 +144,6 @@ class InventoryApiTests extends AbstractApiTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"change\": null}", "{\"change\": 0}", "{\"change\": 1000001}", "{\"change\": -1000001}"})
-    @Disabled("5a: stock")
     void adjust_withAMissingZeroOrTooLargeChange_returns400AndChangesNothing(String requestBody) throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
         // A valid change works, so the 400 below is about the body and not about a missing path
@@ -166,7 +155,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_forAnUnknownProduct_returns404() throws Exception {
         assertThat(stockOf(createProduct(user, 100.0, 0.0, 1))).isEqualTo(1);
 
@@ -174,7 +162,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_forADeletedProduct_returns404() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 3);
         adjustStock(product, 1).andExpect(status().isOk());
@@ -184,7 +171,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_withAMalformedId_returns400() throws Exception {
         adjustStock("not-a-uuid", 1).andExpect(status().isBadRequest());
     }
@@ -199,7 +185,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_manyAtTheSameMoment_losesNoChange() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 0);
 
@@ -214,7 +199,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void adjust_removingMoreThanThereIsAtTheSameMoment_neverGoesBelowZero() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
 
@@ -232,7 +216,6 @@ class InventoryApiTests extends AbstractApiTests {
     // ---- POST /product-service/product with stock ----
 
     @Test
-    @Disabled("5a: stock")
     void createProduct_withStock_startsWithThatStock() throws Exception {
         Map<String, Object> request = newProductRequest();
         request.put("stock", 7);
@@ -243,7 +226,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void createProduct_withoutStock_startsAtZero() throws Exception {
         Map<String, Object> request = newProductRequest();
         request.remove("stock");
@@ -254,7 +236,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void createProduct_withZeroStock_startsAtZero() throws Exception {
         Map<String, Object> request = newProductRequest();
         request.put("stock", 0);
@@ -265,7 +246,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void createProduct_withNegativeStock_returns400() throws Exception {
         Map<String, Object> valid = newProductRequest();
         valid.put("stock", 1);
@@ -279,7 +259,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void editingAProduct_doesNotChangeItsStock() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 9);
 
@@ -295,7 +274,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void editingAProductWhileStockChanges_doesNotPutBackAnOldStock() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 0);
 
@@ -343,7 +321,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void addItem_beyondTheAvailableQuantity_returns409AndLeavesTheCartAlone() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
         String other = createProduct(user, 100.0, 0.0, 5);
@@ -356,7 +333,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void addItem_ofAProductWithoutStock_returns409() throws Exception {
         Map<String, Object> request = newProductRequest();
         request.remove("stock");
@@ -369,7 +345,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void addItem_checksThePlusWhatIsAlreadyInTheCart() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
         String buyer = uniqueEmail();
@@ -383,7 +358,17 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
+    void addItem_soManyThatTheSumOverflowsAnInt_returns409AndLeavesTheCartAlone() throws Exception {
+        String product = createProduct(user, 100.0, 0.0, 5);
+        String buyer = uniqueEmail();
+        fillCart(buyer, new Line(product, 1));
+
+        addToCart(bearer(buyer), product, Integer.MAX_VALUE, 100.0).andExpect(status().isConflict());
+
+        assertThat(storedCartItems(buyer)).extracting(StoredItem::quantity).containsExactly(1);
+    }
+
+    @Test
     void updateItem_beyondTheAvailableQuantity_returns409AndLeavesTheCartAlone() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
         String buyer = uniqueEmail();
@@ -412,7 +397,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void updateItem_toZero_removesTheLineEvenWhenStockRanOut() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
         String buyer = uniqueEmail();
@@ -428,7 +412,6 @@ class InventoryApiTests extends AbstractApiTests {
     }
 
     @Test
-    @Disabled("5a: stock")
     void cartLines_reserveNothing() throws Exception {
         String product = createProduct(user, 100.0, 0.0, 5);
         String first = uniqueEmail();
